@@ -1,0 +1,6 @@
+#include <winres.h>
+
+MASTER_SKILLS RCDATA "master_skills.bin"
+MASTER_LOOT RCDATA "master_loot.bin"
+MASTER_BUFF RCDATA "buff_items.bin"
+MASTER_COSTUMES RCDATA "costumes.bin"

@@ -1,0 +1,11 @@
+out/
+notes/
+__pycache__/
+
+# Working copies
+*.pre-*
+*.probe-version
+
+# Game files: extract your own (see README)
+screens/stock/
+screens/GFx/
