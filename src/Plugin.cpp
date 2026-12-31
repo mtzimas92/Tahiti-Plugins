@@ -1,18 +1,22 @@
 // Tbue plugin for Jarvis (client 1.52.0.1700): DPS meter, movable panels, loot filter, buff list, cursor size, costume closet,
-// five difficulty tiers, live tuning in power tooltips, no stuck resources or cooldowns after a refused power, a guard against injected DLLs, and crash reports. All hooks are made inside JarvisPlugin_Init, and the plugin starts no threads.
+// five difficulty tiers, live tuning in power tooltips, no stuck resources or cooldowns after a refused power, a guard against injected DLLs, crash reports,
+// no forced garbage collection when a map cell unloads, and Direct3D on DXVK. All hooks are made inside JarvisPlugin_Init, and the plugin starts no threads.
 
 #include <cstring>
+#include <string>
 
 #include "windows.h"
 
 #include "CrashReport.h"
 #include "DifficultyTiers.h"
 #include "DllGuard.h"
+#include "Dxvk.h"
 #include "Feature.h"
 #include "LiveTuningTooltip.h"
 #include "MasterUI.h"
 #include "PluginApi.h"
 #include "PowerDesync.h"
+#include "StreamingGc.h"
 
 namespace
 {
@@ -33,8 +37,24 @@ Tbue::Feature s_closet("costume closet");
 Tbue::Feature s_craft("crafting amount");
 Tbue::Feature s_run("commands that run on a click");
 Tbue::Feature s_compare("item comparison colours");
+Tbue::Feature s_streamingGc("no garbage collection on cell unload");
+Tbue::Feature s_dxvk("Direct3D on DXVK");
 
-Tbue::Feature* const s_features[] = { &s_crash, &s_guard, &s_tooltip, &s_desync, &s_tiers, &s_tierRegions, &s_core, &s_loot, &s_buffs, &s_cursor, &s_closet, &s_craft, &s_run, &s_compare };
+Tbue::Feature* const s_features[] = { &s_crash, &s_guard, &s_tooltip, &s_desync, &s_tiers, &s_tierRegions, &s_core, &s_loot, &s_buffs, &s_cursor, &s_closet, &s_craft, &s_run, &s_compare, &s_streamingGc, &s_dxvk };
+
+// performance.txt in the data folder holds one "name=1" or "name=0" line per performance fix, under [Performance]. It is made
+// with everything on at the first start. A change takes effect the next time the game starts.
+bool PerformanceSetting(const wchar_t* name)
+{
+    const std::wstring path = std::wstring(Tbue::DataFolder()) + L"performance.txt";
+    constexpr int kMissing = -1;
+
+    const int value = static_cast<int>(GetPrivateProfileIntW(L"Performance", name, kMissing, path.c_str()));
+    if (value == kMissing)
+        WritePrivateProfileStringW(L"Performance", name, L"1", path.c_str());
+
+    return value != 0;
+}
 
 }  // namespace
 
@@ -70,6 +90,16 @@ extern "C" __declspec(dllexport) Jarvis::PluginInitResult JarvisPlugin_Init(Jarv
     DifficultyTiers::Setup(s_tiers);
     DifficultyTiers::SetupRegions(s_tierRegions, s_tiers);
     MasterUI::SetupCore(s_core);
+
+    if (PerformanceSetting(L"SkipStreamingGC"))
+        StreamingGc::Setup(s_streamingGc);
+    else
+        s_streamingGc.Fail("switched off in performance.txt");
+
+    if (PerformanceSetting(L"UseDXVK"))
+        Dxvk::Setup(s_dxvk);
+    else
+        s_dxvk.Fail("switched off in performance.txt");
 
     // The other parts draw and take commands through the core.
     if (s_core.IsOn())

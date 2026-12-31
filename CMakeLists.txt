@@ -10,8 +10,10 @@ add_library(tbue_plugin SHARED
   src/CrashReport.cpp
   src/DifficultyTiers.cpp
   src/DllGuard.cpp
+  src/Dxvk.cpp
   src/LiveTuningTooltip.cpp
   src/PowerDesync.cpp
+  src/StreamingGc.cpp
   src/MasterUI.cpp
   src/MasterUI/ui.c
   src/MasterUI/hide.c
