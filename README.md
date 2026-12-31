@@ -10,6 +10,7 @@ A plugin for the Marvel Heroes Omega client (1.52.0.1700, 64-bit). It is loaded 
 - Costume closet (`/closet`, needs server support)
 - Craft several at once (needs server support)
 - Favorite heroes in the roster
+- Unassign button for the current team-up in the roster (needs server support)
 - Stash search
 - Command list (F6) and paste in chat (Ctrl+V)
 - Movable panels and UI scale (`/ui`), mouse cursor size (`/cursor`)

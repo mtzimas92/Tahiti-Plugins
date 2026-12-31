@@ -3,9 +3,10 @@
   stashPanel.gfx     the search field of the inventory and stash window  (clip tbueSearch: query, clear(), leave())
   characterSheet.gfx the COSTUMES button in the title bar of the hero window  (clip tbueCostumes: clicked, on, setOn(n))
   rosterPanel.gfx    the Favorites tab of the hero roster  (movie root: tbueFavs = ",id,id," of prototype ids, tbueSetFavs(s))
+                     and the UNASSIGN button of its team-up tab, in place of Select while the picked team-up is the hero's own: asks the server for team-up "1"
   partyHudPanel.gfx  the DPS METER bar at the top left  (clip tbueDps: open, setOpen(n), point() fills x, y with the meter's place on the stage),
                      and the latency text beside it, which the stock movie never updates
-All but the tab and the latency stay hidden until the plugin shows them, so a player without the plugin sees the stock window. Everything else in the movies is unchanged.
+All but the tab, UNASSIGN and the latency stay hidden until the plugin shows them, so a player without the plugin sees the stock window. Everything else in the movies is unchanged.
 The stock movies are in stock/, which is not in the repository because they are game files (from the 1.52 MarvelHUD_SF.upk: MHO_UPK_Mod --dump-export, then swf.load).
 usage: python -I screens/make.py"""
 import math, os, struct, sys
@@ -390,6 +391,27 @@ this.SwitchToPreviousTab = previousTab
 this.tbueSetFavs = setFavs
 this.tbueIsFav = isFav
 this.tbueToggle = toggle
+def unassign(): flash.external.ExternalInterface.call("TeamUpSelect", "1")
+def lookTeamUp():
+    p = this._parent
+    l = p.teamUpRosterList_mc
+    b = p.tbueUnassign_mc
+    on = p.teamUpViewButton_mc._visible
+    i = l.__get__selectedIndex()
+    act = False
+    if on and i > -1: act = l.__get__dataProvider()[i].bIsActive == True
+    if on: p.teamUpSelectButton_mc._visible = not act
+    b._visible = act
+    if act and b.tbueText != True:
+        b.tbueText = True
+        b.ForceSetDisplayText("Unassign")
+b = this.attachMovie("TeamUpSelectButton", "tbueUnassign_mc", 95)
+b._x = this.teamUpSelectButton_mc._x
+b._y = this.teamUpSelectButton_mc._y
+b._visible = False
+b.addEventListener("click", this, "tbueUnassign")
+this.tbueUnassign = unassign
+this.tbueHint.onEnterFrame = lookTeamUp
 '''.replace('SAMPLE', sample))
 def party(src):
     # The network bars at the top left: the game measures the latency and hands the finished tooltip to networkPerformance_mc.UpdateTooltip,
