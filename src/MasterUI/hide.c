@@ -97,6 +97,8 @@ static int revealing(u8 *entity) {
 typedef MS void (*fSetHid)(u8 *adapter, int hidden);
 /* hide/show a drop through the game's own adapter method (also handles the parts attached to the actor, such as its label) */
 static void set_hid(u8 *adapter, int hidden) { ((fSetHid)(*(void ***)adapter)[0x110 / 8])(adapter, hidden); }
+/* The game methods we wrap are shared by everything in the world (NPCs, waypoints...). Only items have an ItemRarity. */
+static int is_item(u8 *entity) { u64 buf = 0, *p = get_prop(entity + 0x10, &buf, 0x4480000000000000ULL); return p && *p && *p != g_invalid_ref; }
 /* force_show: -1 = new drop, -2 = the game "reveals" a drop (Show Items state is read from the player), 0/1 = reveal off/on */
 static void apply(u8 *adapter, int force_show) {
     if (FOFF(F_LOOT)) return;
@@ -105,7 +107,7 @@ static void apply(u8 *adapter, int force_show) {
     if (!actor) return;
     int known = 0, hide = filtered(entity, &known);
     if (!known) {   /* not gear (consumables, materials...): never hide, but give it the same steady name label as a kept drop */
-        if (entity && *(u8 **)(entity + 0x348) && force_show < 0) orig_hl(adapter, 1, 0, 0);
+        if (entity && *(u8 **)(entity + 0x348) && force_show < 0 && is_item(entity)) orig_hl(adapter, 1, 0, 0);
         return;
     }
     if (force_show < 0 && !hide) orig_hl(adapter, 1, 0, 0);   /* a drop we keep: ask the game for its steady highlight (name label) */
