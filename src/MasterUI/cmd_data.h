@@ -12,7 +12,6 @@ static const char *const cmd_use[] = {
     "/ui",
     "/lootfilter",
     "/loot",
-    "/loot sync",
     "/cursor",
     "/cursor color",
     "/cursor shape",
@@ -178,8 +177,7 @@ static const char *const cmd_desc[] = {
     "Shows or hides the DPS meter.",
     "Opens the UI options: UI scale and movable panels.",
     "Opens or closes the loot filter panel.",
-    "Loot filter settings. Example: /loot all rare, /loot sync.",
-    "Sends your loot filter to the server.",
+    "Example: /loot off, /loot save omega, /loot load omega.",
     "Mouse cursor size. Example: /cursor 1.5, /cursor auto.",
     "Example: /cursor color red, /cursor color #ff8800.",
     "arrow, dart, cross, circle, dot, target or game.",
@@ -334,5 +332,5 @@ static const char *const cmd_desc[] = {
     "Unlocks all chapters.",
     "Unlocks all waypoints.",
 };
-static const unsigned short cmd_start[6] = { 0, 7, 18, 75, 80, 165 };
+static const unsigned short cmd_start[6] = { 0, 7, 17, 74, 79, 164 };
 static const unsigned char cmd_ask[] = { 0, 0, 0, 0, 0, 0, 1 };

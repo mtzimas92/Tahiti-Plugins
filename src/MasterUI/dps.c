@@ -401,6 +401,7 @@ static int fl_hold(const u8 *bar, GV *g, int make) {
     if (make) {
         fl_hx = gnum(&me, "_x", 0); fl_hy = gnum(&me, "_y", 0); fl_hv = visible((u8 *)bar);
         gv_set_num(g, "_x", fl_hx); gv_set_num(g, "_y", fl_hy); gv_set_bool(g, "_visible", fl_hv);
+        gv_set_bool(g, "hitTestDisable", 1);      /* never "under the mouse": the game's findMouseInputTarget loops for ever on a click over something with no clickable parent */
         gv_set_num(g, "_xscale", gnum(&me, "_xscale", 100)); gv_set_num(g, "_yscale", gnum(&me, "_yscale", 100));
     }
     return 1;

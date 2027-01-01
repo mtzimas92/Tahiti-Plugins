@@ -38,3 +38,4 @@ u64 (*orig_spawn)(u8 *, u64, u64, u64);
 u64 (*orig_init)(u8 *, u64, u64, u64);
 u64 (*orig_reveal)(u8 *, u64, u64, u64);
 u64 (*orig_hl)(u8 *, u64, u64, u64);
+u64 (*orig_edge)(u8 *, u64, u8 *, u64);

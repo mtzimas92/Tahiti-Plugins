@@ -28,66 +28,47 @@ int gear_tier(u8 *entity) {
     int tier = *(int*)(r + 0x90); return tier >= 1 && tier <= 5 ? tier : 0;
 }
 
-#define LF_ON (st.enabled && !st.peek && !st.hold)   /* peek: "Show hidden loot", never saved; hold: the hold-to-show key is down */
-static int filtered(u8 *entity, int *known) {
+#define LF_ON (st.enabled && !st.peek && !st.hold)   /* peek: /loot show, never saved; hold: the hold-to-show key is down */
+#define R6_UNIQUE 6033964048325414744ull
+#define R6_OMEGA 11419154057066188490ull
+#include "stats.h"
+/* the filter's answer for a drop: 1 = hide it. *known: it is something the filter has a rule for (its type, or its entry in a list) */
+static int rules_hide(u8 *entity, int *known) {
     if (FOFF(F_LOOT) || !entity) return 0;
     u8 *proto = *(u8**)(entity + 0x348);
     if (!proto) return 0;
     u64 ref = *(u64*)(proto + 8);
     load_settings();
-    if (st.xfac | st.xdr) {                                       /* Factions / Danger Room: whole sets of items, hidden with one click */
-        u32 a = 0, b = (u32)xlist_n;
-        while (a < b) { u32 m = (a + b) / 2; if (xlist[m].ref < ref) a = m + 1; else b = m; }
-        if (a < (u32)xlist_n && xlist[a].ref == ref) {
-            load_settings();
-            if (LF_ON && (((xlist[a].bit & 1) && st.xdr) || ((xlist[a].bit & 2) && st.xfac))) { if (known) *known = 1; return 1; }
-        }
-    }
-    u32 lo = 0, hi = table_n;
-    while (lo < hi) { u32 m = (lo + hi) / 2; if (table[m].ref < ref) lo = m + 1; else hi = m; }
-    if (lo >= table_n || table[lo].ref != ref) {
-        /* not gear: is it on the "Other" page (boxes, currencies...)? Those are hidden one by one, whatever their rarity */
-        u32 a = 0, b = otherref_n;
-        while (a < b) { u32 m = (a + b) / 2; if (otherref[m].ref < ref) a = m + 1; else b = m; }
-        if (a >= otherref_n || otherref[a].ref != ref) return 0;
-        if (known) *known = 1;
-        load_settings();
-        return LF_ON && oth_on(otherref[a].idx);
-    }
+    int row = -1, slot = -1, cat = -1, idx = -1; u32 lo, hi;
+    for (lo = 0, hi = (u32)xlist_n; lo < hi;) { u32 m = (lo + hi) / 2; if (xlist[m].ref < ref) lo = m + 1; else hi = m; }
+    if (lo < (u32)xlist_n && xlist[lo].ref == ref) row = xlist[lo].bit & 1 ? 6 : 5;
+    for (lo = 0, hi = sizeof li_ref / sizeof li_ref[0]; lo < hi;) { u32 m = (lo + hi) / 2; if (li_ref[m].ref < ref) lo = m + 1; else hi = m; }
+    if (lo < sizeof li_ref / sizeof li_ref[0] && li_ref[lo].ref == ref) idx = li_ref[lo].idx;
+    for (lo = 0, hi = table_n; lo < hi;) { u32 m = (lo + hi) / 2; if (table[m].ref < ref) lo = m + 1; else hi = m; }
+    if (lo < table_n && table[lo].ref == ref) cat = table[lo].cat & 15;
+    if (row < 0 && idx < 0 && cat < 0) return 0;
     if (known) *known = 1;
-    load_settings();
-    int cat = table[lo].cat & 15;
-    if (cat == 9 || !LF_ON) return 0;                             /* relics are always shown */
-    /* a ticked list of uniques / artifacts / medallions: when its type has any tick, the list alone decides for the items on it */
-    int pk = -1, pcosmic = 0;
-    if (st.pany[0] | st.pany[1] | st.pany[2]) {
-        u32 a = 0, b = pickref_n;
-        while (a < b) { u32 m = (a + b) / 2; if (pickref[m].ref < ref) a = m + 1; else b = m; }
-        if (a < pickref_n && pickref[a].ref == ref && st.pany[pick_type(pickref[a].idx)]) { pk = pickref[a].idx; pcosmic = pickref[a].cos; }
-    }
-    if (pk >= 0) {
-        if (!pick_on(pk)) return 1;                                    /* on the list, not ticked: hidden */
-        if (!pick_cos(pk)) return 0;                                   /* ticked: shown, whatever its rarity */
-        if (pcosmic) return 0;                                         /* "cosmic only" and this is the cosmic version */
-    }
-    u8 cut = st.cut[cat]; int need = cat < NCAT && st.sany[cat];
-    if (pk < 0 && !cut && !need) return 0;
-    u64 buf = 0, rarity;
+    if (!st.enabled) return 0;
+    if (idx >= 0 && li_on(idx)) return 1;
+    if (row < 0) { static const signed char CR[16] = { 7, 8, 9, 10, 11, -1, 2, 0, 4, -1, -1, 3, 1, 1, 1, 1 }; if (cat >= 0) row = CR[cat]; }
+    if (row < 0) return 0;
+    u64 buf = 0, rarity = 0; int col = -1;
     u64 *p = get_prop(entity + 0x10, &buf, 0x4480000000000000ULL);   /* ItemRarity */
-    if (!p) return 0;
-    rarity = *p;
-    if (rarity == g_invalid_ref || !g_gamedb) return 0;
-    void *rp = lookup_proto(*(void**)(g_gamedb + 0x380), &rarity);
-    if (!rp) return 0;
-    u8 *r = as_rarity(rp);
-    if (!r) return 0;
-    int tier = *(int*)(r + 0x90);
-    if (pk >= 0) return tier != 5;                                     /* "cosmic only": show it only at Cosmic rarity */
-    if (cut >= 6) { if (rarity == 11419154057066188490ULL) return 1; cut = 5; }   /* Omega (R6Omega) shares tier 6 with Unique and Uru-Forged, so it is matched by its own id */
-    if (tier >= 1 && tier <= cut) return 1;
-    if (need && tier >= 1 && tier <= 5 && stats_fail(entity, rarity, st.smode[cat], st.sattr[cat], st.need[cat], st.sc, st.phase | (st.fs << 8))) return 1;
-    return 0;
+    if (p && (rarity = *p) != g_invalid_ref && g_gamedb) {
+        if (rarity == R6_OMEGA) col = 6;                             /* Unique, Uru-Forged and Omega share tier 6 */
+        else if (rarity == R6_UNIQUE) col = 5;
+        else { void *rp = lookup_proto(*(void**)(g_gamedb + 0x380), &rarity); u8 *r = rp ? as_rarity(rp) : 0; int tier = r ? *(int*)(r + 0x90) : 0; if (tier >= 1 && tier <= 5) col = tier - 1; }
+    }
+    if (row == 5 || row == 6) return col >= 0 && col < 5 ? st.cells[row] >> col & 1 : (st.cells[row] & 31) == 31;
+    if (col < 0) return 0;
+    if (cell_ok(row, col) && (st.cells[row] >> col & 1)) return 1;
+    if (cat >= 0 && cat < 5) slot = col == 6 ? 14 + cat : col == 5 ? 3 + cat : cat >= 1 && cat <= 3 ? cat - 1 : -1;
+    else if (cat == 8) slot = 8; else if (cat == 6) slot = 9; else if (cat >= 12) slot = cat - 2;
+    if (slot < 0 || !st.nrule[slot]) return 0;
+    if (slot >= 3 && slot <= 7 && (idx < 0 || st.hid <= 0 || !hero_in(li[idx].heroes, hero_names[st.hid - 1]))) return 0;   /* Unique rules are only for the uniques of the hero in play */
+    return stats_hide(entity, rarity, slot);
 }
+static int filtered(u8 *entity, int *known) { int h = rules_hide(entity, known); return h && LF_ON; }
 static int revealing(u8 *entity) {
     void *game = *(void**)(entity + 0x328);
     if (!game) return 0;
@@ -152,23 +133,32 @@ MS u64 hook_spawn(u8 *a, u64 b, u64 c, u64 d)  {
     }
     u64 r = orig_spawn(a,b,c,d);
     if (dur) *dur = save;
-    st.phase = 1; st.fs = 4; apply(a, -1); return r;
+    apply(a, -1); return r;
 }
-MS u64 hook_init(u8 *a, u64 b, u64 c, u64 d)   { u64 r = orig_init(a,b,c,d);   st.phase = 2; st.fs = 4; apply(a, -1); return r; }
+MS u64 hook_init(u8 *a, u64 b, u64 c, u64 d)   { u64 r = orig_init(a,b,c,d);   apply(a, -1); return r; }
 /* slot 0x90: the highlight call (the Show Items / Left Alt path comes through here) */
 MS u64 hook_hl(u8 *a, u64 b, u64 c, u64 d) {
     u64 r = orig_hl(a, b, c, d);
-    st.phase = 4; st.fs = (u8)b != 0;
     apply(a, (u8)b != 0 ? -2 : 0);
     return r;
 }
 MS u64 hook_reveal(u8 *a, u64 b, u64 c, u64 d) {
-    st.phase = 3; st.fs = (u8)b != 0;
     if ((u8)b != 0) {                       /* the game "reveals" (highlights + labels) a drop: skip that for a drop the filter hides, unless Show Items is on */
         u8 *entity = *(u8 **)(a - 8); int known = 0;
         if (entity && filtered(entity, &known) && known && !revealing(entity)) { apply(a, -2); return 0; }
     }
     u64 r = orig_reveal(a,b,c,d); apply(a, (u8)b != 0 ? -2 : 0); return r;
+}
+
+/* the arrow at the edge of the screen that points to a drop: none for a drop the filter hides, also while hidden loot is being shown. The HUD asks for it on every update */
+MS u64 hook_edge(u8 *a, u64 b, u8 *entity, u64 d) {
+    int known = 0;
+    if (entity && g_gamedb && rules_hide(entity, &known) && known) {
+        u64 *id = (u64 *)(entity + 0x338);
+        if (*id) ((MS void (*)(u8 *, u64 *))(*(void ***)a)[0x80 / 8])(a, id);      /* the game's own "remove": for an arrow made before the drop was hidden. Does nothing without one */
+        return 0;
+    }
+    return orig_edge(a, b, entity, d);
 }
 
 /* Brings the drops already on the ground in line with the rules: the game's own Show Items handler (it walks every drop and reveals or

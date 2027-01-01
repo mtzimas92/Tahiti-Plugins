@@ -46,6 +46,7 @@ const char* s_version = "";
 std::wstring s_windowsDir;  // lower case, ends with a backslash
 std::wstring s_gameDir;     // folder of the game exe, the same way
 std::atomic<bool> s_loggedIn = false;
+bool s_wine = false;         // Linux: the "Windows" is Wine, whose system files belong to the player and are not signed
 
 std::string Narrow(const std::wstring& text)
 {
@@ -189,8 +190,17 @@ bool IsKnownPlugin(const std::wstring& path)
     return false;
 }
 
+// Wine's own libraries, and the ones Steam's Proton adds (DXVK, the Steam client). Refusing them stops the game before the login screen.
+bool IsWineFile(const std::wstring& path)
+{
+    return s_wine && (StartsWith(path, s_windowsDir) || StartsWith(path, s_windowsDir.substr(0, 3) + L"program files (x86)\\steam\\"));
+}
+
 bool MayLoad(const std::wstring& path)
 {
+    if (IsWineFile(path))
+        return true;
+
     if (StartsWith(path, s_windowsDir) && IsOwnedByWindows(path))
         return true;
 
@@ -342,6 +352,9 @@ void Setup(Feature& feature, const char* pluginVersion)
         return feature.Fail("no Windows folder");
 
     s_windowsDir = FullPath(buffer) + L"\\";
+    // The name can be hidden in Wine's settings; the mark in the file's header cannot
+    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    s_wine = GetProcAddress(ntdll, "wine_get_version") || std::memcmp(reinterpret_cast<const char*>(ntdll) + 0x40, "Wine ", 5) == 0;
     s_gameDir = ModulePath(nullptr);
     s_gameDir.erase(s_gameDir.find_last_of(L'\\') + 1);
 
@@ -351,7 +364,7 @@ void Setup(Feature& feature, const char* pluginVersion)
         return;
 
     // LoadLibrary, window hooks and injectors all end up in LdrLoadDll.
-    void* load = reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "LdrLoadDll"));
+    void* load = reinterpret_cast<void*>(GetProcAddress(ntdll, "LdrLoadDll"));
     feature.Hook(load, &LoadHook, &s_loadOriginal);
     feature.Hook(Api()->GetPointer(kLogin), &LoginHook, &s_loginOriginal);
 }
@@ -360,7 +373,7 @@ void Start()
 {
     const ULONGLONG start = GetTickCount64();
     const Findings found = CheckLoaded();
-    Log("DLL guard: checked the loaded DLLs in %llu ms. Not allowed: %s. Mods: %s", GetTickCount64() - start,
+    Log("DLL guard:%s checked the loaded DLLs in %llu ms. Not allowed: %s. Mods: %s", s_wine ? " Wine," : "", GetTickCount64() - start,
         found.refused.empty() ? "none" : found.refused.c_str(), found.mods.empty() ? "none" : found.mods.c_str());
 }
 

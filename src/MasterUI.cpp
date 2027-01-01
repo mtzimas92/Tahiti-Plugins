@@ -40,6 +40,8 @@ uint64_t hook_spawn(uint8_t* a, uint64_t b, uint64_t c, uint64_t d);
 uint64_t hook_init(uint8_t* a, uint64_t b, uint64_t c, uint64_t d);
 uint64_t hook_reveal(uint8_t* a, uint64_t b, uint64_t c, uint64_t d);
 uint64_t hook_hl(uint8_t* a, uint64_t b, uint64_t c, uint64_t d);
+extern uint64_t (*orig_edge)(uint8_t*, uint64_t, uint8_t*, uint64_t);
+uint64_t hook_edge(uint8_t* a, uint64_t b, uint8_t* entity, uint64_t d);
 int click_blocked(uint8_t* entity);
 void filter_targets(uint8_t** vec);
 int is_loot(const uint8_t* msg);
@@ -80,6 +82,7 @@ constexpr uint64_t kLootSpawn = 0x1494700;      // item adapter methods
 constexpr uint64_t kLootInit = 0x14926D0;
 constexpr uint64_t kLootReveal = 0x1483C50;
 constexpr uint64_t kLootHl = 0x1483BF0;
+constexpr uint64_t kLootEdge = 0x1496E80;       // shows or updates the arrow at the edge of the screen for something outside it
 constexpr uint64_t kInteract = 0x181C130;       // CAvatar::InteractOnClick
 constexpr uint64_t kTargetsCall = 0x1818985;    // call to GetTargetedEntitiesUnderMouse
 constexpr uint64_t kTargetsFunc = 0x18087D0;
@@ -284,6 +287,7 @@ uint64_t __fastcall SpawnHook(uint8_t* a, uint64_t b, uint64_t c, uint64_t d) { 
 uint64_t __fastcall InitHook(uint8_t* a, uint64_t b, uint64_t c, uint64_t d) { return hook_init(a, b, c, d); }
 uint64_t __fastcall RevealHook(uint8_t* a, uint64_t b, uint64_t c, uint64_t d) { return hook_reveal(a, b, c, d); }
 uint64_t __fastcall HlHook(uint8_t* a, uint64_t b, uint64_t c, uint64_t d) { return hook_hl(a, b, c, d); }
+uint64_t __fastcall EdgeHook(uint8_t* a, uint64_t b, uint8_t* entity, uint64_t d) { return hook_edge(a, b, entity, d); }
 
 // The mouse-target function calls GetTargetedEntitiesUnderMouse; after it returns, drop the entries the filter hides from the
 // result list (kept in the caller's frame, [rsp+40h] there).
@@ -670,14 +674,16 @@ void SetupLootFilter(Feature& feature)
     static const uint8_t interactStart[] = { 0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x18 };
     static const uint8_t getCurrent[] = { 0x48, 0x8B, 0x05, 0xB9, 0x87, 0x89, 0x01, 0xC3 };
     static const uint8_t playerAvatar[] = { 0x48, 0x3B, 0x91, 0x58, 0x08, 0x00, 0x00 };
+    static const uint8_t edgeStart[] = { 0x4C, 0x89, 0x4C, 0x24, 0x20, 0x55, 0x53, 0x56 };
     if (!feature.Expect(kInteract, interactStart, sizeof(interactStart)) || !feature.Expect(0x13B3EA0, getCurrent, sizeof(getCurrent)) ||
-        !feature.Expect(0x17BC11A, playerAvatar, sizeof(playerAvatar)))
+        !feature.Expect(0x17BC11A, playerAvatar, sizeof(playerAvatar)) || !feature.Expect(kLootEdge, edgeStart, sizeof(edgeStart)))
         return;
 
     feature.Hook(Api()->GetPointer(kLootSpawn), &SpawnHook, &orig_spawn);
     feature.Hook(Api()->GetPointer(kLootInit), &InitHook, &orig_init);
     feature.Hook(Api()->GetPointer(kLootReveal), &RevealHook, &orig_reveal);
     feature.Hook(Api()->GetPointer(kLootHl), &HlHook, &orig_hl);
+    feature.Hook(Api()->GetPointer(kLootEdge), &EdgeHook, &orig_edge);
     feature.Hook(Api()->GetPointer(kInteract), &InteractHook, &g_interactOriginal);
     SetupTargetsPatch(feature);
 }
