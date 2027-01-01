@@ -10,11 +10,10 @@ add_library(tbue_plugin SHARED
   src/CrashReport.cpp
   src/DifficultyTiers.cpp
   src/DllGuard.cpp
-  src/Hitching.cpp
   src/LiveTuningTooltip.cpp
   src/PowerDesync.cpp
-  src/ShaderCache.cpp
   src/MasterUI.cpp
+  src/UniText.cpp
   src/MasterUI/ui.c
   src/MasterUI/hide.c
   data/master.rc

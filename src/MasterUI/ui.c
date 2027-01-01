@@ -3,6 +3,7 @@
 #define MS
 #define H
 #include "feat.h"
+#include "../UniText.h"
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; typedef unsigned long long u64;
 typedef u16 wc;
 typedef struct { const wc *data; int num, max; } FStr;
@@ -12,11 +13,12 @@ typedef struct { void *hwnd; u32 message; u32 pad; u64 wParam; long long lParam;
 #define NP 192
 #define KL 64
 #define NC 8192
-#define NT 90      /* Flash text fields: 0-3 + 71-88 meter (see dps_draw), 4 history header, 5-14 history rows, 15 breakdown title, 16-20 breakdown column heads, 21+5*row+col breakdown cells */
+#define NT 100     /* Flash text fields: 0-3 + 71-99 meter (see dps_draw), 4 history header, 5-14 history rows, 15 breakdown title, 16-20 breakdown column heads, 21+5*row+col breakdown cells */
 #define NL 190      /* extra Flash text fields for the /lootfilter panel (names lootT00..), drawn through the lx_* calls */
 #define NB 64      /* Flash text fields for the /ui unlock box labels (boxT00..) */
 #define NBR 420    /* rectangles in the unlock overlay */
 #define NTA (NT + NL + NB)
+#define NPL 40      /* players kept in the nearby-players list of the damage meter */
 #define NSK 24     /* skills kept per fight (the last slot folds the rest into "Other skills") */
 struct sk { char name[32]; u32 hits, crits, brutals, pad; long long dmg; double sdmg; };   /* dmg: as shown on screen; sdmg: with the server's factor (fractions kept) */
 struct hent { long long dmg, ms, sdmg; int n, pad; struct sk sk[NSK]; };
@@ -39,7 +41,9 @@ struct dps {
     struct fent { u64 id; float f, pad; } fmap[64];
     int att; float atx, aty;                                          /* under the bar at the top left (dpsbar.c), in the units of the 1280x720 movie */
     float rx, ry, rw, rh, bx, by, bw, bh, startdx, startdy, hx, hy, hs;
-    int cmp, ui_mode, ui_n, ui_btn; unsigned bg_key, br_key; long long ui_t, ui_dmg, ui_dps, ui_secs, ui_sum; float hh, cbx, cbw; struct sk ui_sk[5];   /* what the meter window shows: refreshed a few times a second */
+    int cmp, ui_mode, ui_n, ui_btn; unsigned bg_key, br_key; long long ui_t, ui_dmg, ui_dps, ui_secs, ui_sum; float hh, cbx, cbw; struct sk ui_sk[10];
+    int view; float vbx, vbw; struct sk pl[NPL]; char pl_mine[32]; u64 plid[NPL]; int npl, ui_me, ui_rank[10]; long long pl_t0, pl_tlast, pl_dmg; double pl_sdmg;   /* view 1: damage of every player nearby, by the entity id of the hero they play */
+    /* what the meter window shows: refreshed a few times a second */
     char log[6144];
 };
 #define HP_N 8
@@ -553,11 +557,12 @@ H MS u64 handle_ui(void *mgr, const u8 *msg, u8 *out, void *client) {
         else if (arg_is(a, "on")) { z->on = 1; dps_save_on(); }
         else if (arg_is(a, "off")) { z->on = 0; dps_save_on(); }
         else if (arg_is(a, "reset")) { dps_reset(); d = put(d, "DPS meter reset."); }
+        else if (arg_is(a, "players") || arg_is(a, "skills")) { z->view = low(a[1]) == 'p'; z->on = 1; z->ui_t = 0; dps_save_on(); dps_save_mode(); d = put(d, z->view ? "DPS meter: damage of every player nearby." : "DPS meter: your own skills."); }
         else if (arg_is(a, "flash")) { z->fl_on = !z->fl_on; z->fl_fail = 0; z->fl_nmake = 0; dps_save_on(); d = put(d, z->fl_on ? "DPS text: game Flash text (default)." : "DPS text: canvas text. /dps flash to switch back."); }
         else if (a[0] == ' ' && low(a[1]) == 'f' && low(a[2]) == 'a' && low(a[3]) == 'c' && low(a[4]) == 'e' && a[5] == ' ' && a[6]) { copy(z->fl_face, a + 6, sizeof z->fl_face); for (int k = 0; k < 4; k++) z->fl_last[k][0] = 0; d = put(d, "DPS Flash font set."); }
         else if (a[0] == ' ' && low(a[1]) == 's' && low(a[2]) == 'i' && low(a[3]) == 'z' && low(a[4]) == 'e' && a[5] == ' ') { int v = 0; for (const char *q = a + 6; *q >= '0' && *q <= '9'; q++) v = v * 10 + (*q - '0'); z->zoom = v < 50 ? 0.5f : v > 300 ? 3.0f : v / 100.0f; dps_save_size(); d = put(d, "DPS panel size set."); }
         else if (arg_is(a, "log")) { dps_write_log(); d = put(d, "Wrote dps_log.txt."); }
-        else d = put(d, "Use: /dps (toggle), /dps on, /dps off, /dps reset, /dps size 100, /dps face <font>. Move it with /ui unlock.");
+        else d = put(d, "Use: /dps (toggle), /dps on, /dps off, /dps players, /dps skills, /dps reset, /dps size 100, /dps face <font>. Move it with /ui unlock.");
         if (d == st.msg) d = put(d, z->on ? "DPS meter on. /ui unlock to move it, /dps off to hide." : "DPS meter off.");
     } else if (arg_is(a, "list")) {                   /* what the scanner sees: for adding more movable panels */
         scan();

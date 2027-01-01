@@ -123,6 +123,7 @@ static int cl_name(u8 *cv, u8 *font, float x, float y, float w, const wc *name, 
     wc a[96]; int n = 0; while (name[n] && n < 95) { a[n] = name[n]; n++; } a[n] = 0;
     int cut = n; const wc *second = 0;
     if (bf_width(cv, font, a, sc) > w) while (cut > 1) { do cut--; while (cut > 1 && a[cut] != ' '); if (a[cut] != ' ') break; a[cut] = 0; if (bf_width(cv, font, a, sc) <= w) { second = &a[cut + 1]; break; } }
+    if (!second && n > 1 && name[n / 2] >= 0x2e80 && bf_width(cv, font, a, sc) > w) { for (cut = n; cut > 1 && bf_width(cv, font, a, sc) > w;) a[--cut] = 0; second = &name[cut]; }   /* no spaces in Chinese */
     text(cv, font, x, y, a, sc, 255, 255, 255); if (second) text(cv, font, x, y + 22 * cl_s, second, sc, 255, 255, 255);
     return second ? 2 : 1;
 }
@@ -222,7 +223,8 @@ static void closet_draw(u8 *cv) {
     for (int k = 0; k < CL_LIST && cl_top + k < cl_nh; k++) {
         int i = cl_top + k, on = cl_hr[i].ref == cl_hero; cl_r_row(r, k); int hot = cl_in(mx, my, r);
         cl_box(cv, tex, r, s, on ? 1.0f : hot ? 0.0f : 0.16f, on ? 0.57f : hot ? 0.86f : 0.23f, on ? 0.18f : hot ? 1.0f : 0.31f, on ? 0.45f : hot ? 0.12f : 0.07f, on ? 0.2f : hot ? 0.2f : 0.1f, on ? 0.05f : hot ? 0.28f : 0.15f);
-        text(cv, font, r[0] + 9 * s, r[1] + 4 * s, cl_hr[i].name, 0.95f * s, 235, 240, 245);
+        { wc nm[40]; int k = 0; while (k < 39 && cl_hr[i].name[k]) { nm[k] = cl_hr[i].name[k]; k++; } nm[k] = 0; while (k > 1 && bf_width(cv, font, nm, 0.95f * s) > r[2] - 14 * s) nm[--k] = 0;   /* a long name ends at the button's edge */
+          text(cv, font, r[0] + 9 * s, r[1] + 4 * s, nm, 0.95f * s, 235, 240, 245); }
     }
     if (cl_nh > CL_LIST) {
         cl_r_bar(r); cl_tile(cv, tex, r[0], r[1], r[2], r[3], 0.1f, 0.15f, 0.2f, 1);

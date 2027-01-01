@@ -166,7 +166,20 @@ static void pn_next_rect(float *x, float *y, float *w, float *h) { pn_rect(314, 
 static int pn_pages(void) { int n = xcat_n(pn.scat); return (n + SROWS * SCOLS - 1) / (SROWS * SCOLS); }
 static int pn_has_attr(void) { return cat_has(pn.scat, attr_fam); }
 /* the stat in grid cell (c, r) of the current page, or -1 */
-static int pn_stat_at(int c, int r) { int i = pn.spage * SROWS * SCOLS + c * SROWS + r; return i < xcat_n(pn.scat) ? xcat_at(pn.scat, i) : -1; }
+/* the stats of a slot in the order of the text shown, the slot shown last is kept */
+static int xcat_sorted(int c, int i) {
+    static int have = -1, n; static short o[X_BASE_STATS + 8];
+    if (have != c) {
+        have = c; n = 0;
+        for (int q = 0; q < xcat_n(c) && n < (int)(sizeof o / sizeof o[0]); q++) {
+            int j = xcat_at(c, q), k = n++; const char *a = xlabel(j);
+            for (; k > 0; k--) { const char *b = xlabel(o[k - 1]), *t = a; while (*t && *t == *b) t++, b++; if ((u8)*t >= (u8)*b) break; o[k] = o[k - 1]; }
+            o[k] = (short)j;
+        }
+    }
+    return i >= 0 && i < n ? o[i] : -1;
+}
+static int pn_stat_at(int c, int r) { int i = pn.spage * SROWS * SCOLS + c * SROWS + r; return xcat_sorted(pn.scat, i); }
 static void pn_stat_toggle(int j) {
     int c = pn.scat; st.need[c][j >> 5] ^= 1u << (j & 31);
     if (j == attr_fam && !(st.need[c][j >> 5] & (1u << (j & 31)))) st.sattr[c] = 0;
@@ -403,7 +416,7 @@ static int pn_flash(u8 *cv, float cw, float ch, float x, float y, float w, float
             frow(bx, by, bw, bh, sel, hot);
             float d = 12 * s, ex = bx + 5 * s, ey = by + (bh - d) * 0.5f;
             fcheck(ex, ey, d, sel, hot);
-            wc nm[30]; int n = 0; const char *sn = xname(j); while (sn[n] && n < 27) { nm[n] = (wc)(unsigned char)sn[n]; n++; } if (sn[n]) { nm[n - 1] = 0x2026; } nm[n] = 0;
+            wc nm[30]; int n = 0; const char *sn = xlabel(j); while (sn[n] && n < 27) { nm[n] = (wc)(unsigned char)sn[n]; n++; } if (sn[n]) { nm[n - 1] = 0x2026; } nm[n] = 0;
             ftx(bx + 22 * s, by + (bh - 11 * s * 1.25f) * 0.5f, 0, 11 * s, sel ? 255 : 205, sel ? 255 : 214, sel ? 255 : 224, nm);
         }
         { int np = pn_pages(); float bx, by, bw, bh;

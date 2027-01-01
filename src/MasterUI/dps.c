@@ -94,18 +94,18 @@ static void dps_init(void) {
     d->fl_on = !(d->lay_on >= 0 && st.lay[d->lay_on].dy == 2);
     d->lay_size = layout_for("DPS_Size"); d->zoom = d->lay_size >= 0 && st.lay[d->lay_size].dx >= 0.5f ? st.lay[d->lay_size].dx : 1.0f; if (d->zoom > 3.0f) d->zoom = 3.0f; copy(d->fl_face, "$RobotoBold", sizeof d->fl_face);
     long long f = 0; ((MS int (*)(long long *))imp_QueryPerformanceFrequency)(&f); d->freq = f > 0 ? f : 10000000;
-    d->lay_mode = layout_for("DPS_Mode"); d->srv = d->lay_mode >= 0 && st.lay[d->lay_mode].dx == 1; d->cmp = d->lay_mode >= 0 && st.lay[d->lay_mode].dy == 1; d->hh = 104;
+    d->lay_mode = layout_for("DPS_Mode"); d->srv = d->lay_mode >= 0 && st.lay[d->lay_mode].dx == 1; { int m = d->lay_mode >= 0 ? (int)st.lay[d->lay_mode].dy : 0; d->cmp = m & 1; d->view = (m >> 1) & 1; } d->hh = 104;
     hist_load();
     dlog("dps init");
 }
 static void dps_save_on(void) { struct dps *d = &st.d; if (d->lay_on >= 0) { st.lay[d->lay_on].dx = d->on; st.lay[d->lay_on].dy = d->fl_on ? 0 : 2; save_layout(); } }
-static void dps_save_mode(void) { struct dps *d = &st.d; if (d->lay_mode >= 0) { st.lay[d->lay_mode].dx = d->srv ? 1 : 0; st.lay[d->lay_mode].dy = d->cmp ? 1 : 0; save_layout(); } }
+static void dps_save_mode(void) { struct dps *d = &st.d; if (d->lay_mode >= 0) { st.lay[d->lay_mode].dx = d->srv ? 1 : 0; st.lay[d->lay_mode].dy = (float)((d->cmp ? 1 : 0) + (d->view ? 2 : 0)); save_layout(); } }
 static void dps_save_size(void) { struct dps *d = &st.d; if (d->lay_size >= 0) { st.lay[d->lay_size].dx = d->zoom; st.lay[d->lay_size].dy = 0; save_layout(); } }
 static void mcopy(void *d_, const void *s_, u32 n) { u8 *a = d_; const u8 *b = s_; while (n--) *a++ = *b++; }
 static void dlock(struct dps *d) { while (_InterlockedExchange((volatile long *)&d->lk, 1)) { } }
 static void dunlock(struct dps *d) { _InterlockedExchange((volatile long *)&d->lk, 0); }
 static int streq(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
-/* skill names: the power prototype's id (at +8 of the prototype) looked up in the table built from the game's own data (gen_skills.py) */
+/* skill names: the power prototype's id (at +8 of the prototype) looked up in the table built from the game's own data (tools/skills.py) */
 
 static u64 rd64(const u8 *p) { return (u64)*(const u32 *)p | ((u64)*(const u32 *)(p + 4) << 32); }
 static const char *skill_name(u64 id) {
@@ -166,7 +166,7 @@ static void sk_take(struct hent *h) {                                      /* th
 static void dps_reset(void) {
     struct dps *d = &st.d;
     d->active = 0; d->has_last = 0; d->fcur = 0; d->fdur = 0; d->cur = 0; d->scur = 0; d->sfcur = 0;
-    dlock(d); d->ntab = 0; d->pend_ok = 0; d->split_req = 0; d->sbase = d->sacc; d->base = d->lastraw = d->cacc; d->sk_tlast = 0; dunlock(d);
+    dlock(d); d->ntab = 0; d->pend_ok = 0; d->split_req = 0; d->sbase = d->sacc; d->base = d->lastraw = d->cacc; d->sk_tlast = 0; d->npl = 0; d->pl_t0 = d->pl_tlast = d->pl_dmg = 0; d->pl_sdmg = 0; dunlock(d);
 }
 /* the last 10 fights, newest first, kept in dps_history.txt in Plugins/Tahiti: "damage milliseconds serverdamage", then one "T hits crits brutals damage serverdamage name" line per skill
    (older files: no server damage, and "S hits crits brutals damage name") */
@@ -264,7 +264,22 @@ static void tile_part(u8 *cv, u8 *tex, float x, float y, float w, float h, float
     P_TILE(cv, tex, x, y, z, w, h, 0.0f, 0.0f, ul, vl, col, 2);
 }
 static void tile(u8 *cv, u8 *tex, float x, float y, float w, float h, float r, float g, float b, float a) { tile_part(cv, tex, x, y, w, h, 1.0f, 1.0f, r, g, b, a); }   /* a plain colour: one pixel */
+/* text with letters the game's font lacks (UniText.cpp); gives back how wide it is */
+static float uni_text(u8 *cv, u8 *font, float x, float y, const wc *t, float sc, int draw, u32 r, u32 g, u32 b) {
+    int xl = 0, yl = 0; u8 info[0x40]; for (int i = 0; i < 0x40; i++) info[i] = 0;
+    P_PRINT(cv, 0, &xl, &yl, font, sc, sc, 0, u"A", info);                 /* as tall as the game's own letters */
+    int size = (int)((float)yl * 0.85f + 0.5f); float w = 0, fr = (float)r / 255.0f, fg = (float)g / 255.0f, fb = (float)b / 255.0f; u8 *tex = st.d.tex;
+    if (size < 9) size = 9;
+    x = (float)(int)x; y = (float)(int)y;                                  /* whole pixels, or the letters blur */
+    for (; *t; t++) {
+        struct uni_glyph u; if (!uni_get(*t, size, &u)) continue;
+        if (draw && tex) for (int i = 0; i < u.count; i++) { const struct uni_rect *q = &u.rects[i]; tile(cv, tex, x + w + q->x, y + q->y, q->w, q->h, fr * fr, fg * fg, fb * fb, q->alpha); }
+        w += (float)u.advance;
+    }
+    return w;
+}
 static void text(u8 *cv, u8 *font, float x, float y, const wc *t, float sc, u32 r, u32 g, u32 b) {
+    if (uni_need(t)) { uni_text(cv, font, x, y, t, sc, 1, r, g, b); return; }
     float ox = *(float *)(cv + 0x68), oy = *(float *)(cv + 0x6c);
     int xl = 0, yl = 0; u8 info[0x40]; for (int i = 0; i < 0x40; i++) info[i] = 0;
     *(float *)(cv + 0x78) = x - ox; *(float *)(cv + 0x7c) = y - oy;
@@ -368,8 +383,37 @@ static void fl_geom(struct dps *d, u8 *parent) {
 typedef MS void (*fGvRel)(void *oi, GV *val, void *pd);
 /* give back a reference the engine handed us (managed bit 0x40); holding on to them breaks the movie's shutdown */
 static void gv_rel(GV *g) { if (g->oi && (g->type & 0x40)) ((fGvRel)gv_fn(g->oi, 0x10))(g->oi, g, (void *)g->v.u); g->oi = 0; g->type = 0; }
+/* Our text and fills live in a clip of their own beside the HUD's bottom bar, not inside it: the game places other windows (an NPC's
+   conversation box) by the size of that bar, and anything inside it makes it as large as the screen. The clip follows the bar's place
+   and visibility, so positions in it are the same as in the bar. Fresh reference: gv_rel it. */
+static double fl_hx, fl_hy; static int fl_hv;
+static int fl_hold(const u8 *bar, GV *g, int make) {
+    GV me, box, a[2]; gv_of(&me, bar); gv_zero(&box); gv_zero(g);
+    int ok = ((fGvGet)gv_fn(me.oi, 0x20))(me.oi, (void *)me.v.u, "_parent", &box, gv_isobj(&me));
+    if (!ok || !box.oi || !gv_isobj(&box)) { gv_rel(&box); return 0; }
+    ok = ((fGvGet)gv_fn(box.oi, 0x20))(box.oi, (void *)box.v.u, "tbueText", g, gv_isobj(&box));
+    if (!ok || !g->oi || (g->type & 0x8f) != 0x0a) {
+        gv_rel(g); gv_zero(g);
+        if (make) { gv_str(&a[0], "tbueText"); gv_num(&a[1], 16990); fl_inv(&box, g, "createEmptyMovieClip", a, 2); }
+    }
+    gv_rel(&box);
+    if (!g->oi || (g->type & 0x8f) < 6) { gv_rel(g); return 0; }
+    if (make) {
+        fl_hx = gnum(&me, "_x", 0); fl_hy = gnum(&me, "_y", 0); fl_hv = visible((u8 *)bar);
+        gv_set_num(g, "_x", fl_hx); gv_set_num(g, "_y", fl_hy); gv_set_bool(g, "_visible", fl_hv);
+        gv_set_num(g, "_xscale", gnum(&me, "_xscale", 100)); gv_set_num(g, "_yscale", gnum(&me, "_yscale", 100));
+    }
+    return 1;
+}
+static void fl_follow(const u8 *bar) {
+    GV me, g; gv_of(&me, bar); double x = gnum(&me, "_x", 0), y = gnum(&me, "_y", 0); int v = visible((u8 *)bar);
+    if (x == fl_hx && y == fl_hy && v == fl_hv) return;
+    if (!fl_hold(bar, &g, 0)) return;
+    gv_set_num(&g, "_x", x); gv_set_num(&g, "_y", y); gv_set_bool(&g, "_visible", v); fl_hx = x; fl_hy = y; fl_hv = v;
+    gv_rel(&g);
+}
 static void fl_make(struct dps *d, u8 *parent) {
-    GV par; gv_of(&par, parent);
+    GV par; if (!fl_hold(parent, &par, 1)) { d->fl_fail++; dlog("flash: no clip for the text"); dps_write_log(); return; }
     fl_geom(d, parent);
     dlog_num("flash: parent type", par.type);
     { GV a[2], res; gv_str(&a[0], "dpsBG"); gv_num(&a[1], 16990);
@@ -392,13 +436,13 @@ static void fl_make(struct dps *d, u8 *parent) {
         gv_zero(&res);
         int ok = ((fGvInv)gv_fn(par.oi, 0x30))(par.oi, (void *)par.v.u, &res, "createTextField", a, 6, gv_isobj(&par));
         if (i < 2) { dlog_num("flash: createTextField returned", ok); dlog_num("flash: createTextField result type", res.type); }
-        if (!res.oi || (res.type & 0x8f) < 6) { d->fl_fail++; dlog("flash: createTextField failed"); dps_write_log(); return; }
+        if (!res.oi || (res.type & 0x8f) < 6) { d->fl_fail++; dlog("flash: createTextField failed"); dps_write_log(); gv_rel(&res); gv_rel(&par); return; }
         d->fl_last[i][0] = 0; d->fl_lx[i] = d->fl_ly[i] = -1e9f; d->fl_lw[i] = 0;
         if (i >= NT) gv_set_bool(&res, "_visible", 0);
         gv_set_bool(&res, "selectable", 0); gv_set_str(&res, "autoSize", "left"); gv_set_bool(&res, "html", 1);
         gv_rel(&res);
     }
-    d->fl_ready = 1; dlog("flash: text fields ready"); dps_write_log();
+    gv_rel(&par); d->fl_ready = 1; dlog("flash: text fields ready"); dps_write_log();
 }
 /* the clip the text lives in can be gone (zoning, logout, quitting): never touch the text then */
 static int fl_alive(struct dps *d) {
@@ -409,8 +453,9 @@ static int fl_alive(struct dps *d) {
 /* look a clip we made up by name (a fresh reference: gv_rel it when done) */
 static int fl_obj(struct dps *d, const char *name, GV *g) {
     if (!fl_alive(d)) return 0;
-    GV par; gv_of(&par, d->fl_parent); gv_zero(g);
+    GV par; gv_zero(g); if (!fl_hold(d->fl_parent, &par, 0)) return 0;
     int ok = ((fGvGet)gv_fn(par.oi, 0x20))(par.oi, (void *)par.v.u, name, g, gv_isobj(&par));
+    gv_rel(&par);
     if (!ok || !g->oi || (g->type & 0x8f) != 0x0a) { gv_rel(g); return 0; }
     return 1;
 }
@@ -431,7 +476,7 @@ static int fl_prepare(struct dps *d) {
     struct panel *p = &st.p[j];
     if (p->obj != d->fl_parent || p->cls != d->fl_pcls || p->idx != d->fl_pidx) { d->fl_ready = 0; d->fl_vis = 0; d->lx_vis = 0; d->bx_vis = 0; d->fl_parent = p->obj; d->fl_pcls = p->cls; d->fl_pidx = p->idx; }
     d->fl_fresh = 0;
-    if (d->fl_ready && fl_alive(d)) fl_geom(d, d->fl_parent);   /* follows the HUD when it is dragged */
+    if (d->fl_ready && fl_alive(d)) { fl_geom(d, d->fl_parent); fl_follow(d->fl_parent); }   /* follows the HUD when it is dragged */
     if (!d->fl_ready) { if (d->fl_nmake >= 6) return 0; d->fl_nmake++; fl_make(d, p->obj); }
     return d->fl_ready;
 }
@@ -562,11 +607,12 @@ static struct lrect *shp_btn(struct lrect *p, float x, float y, float w, float h
     return shp(p, LK_CUT, x + s, y + s, w - 2 * s, h - 2 * s, 2.6f * s, blue ? (hot ? 0x2C6C9C : 0x17415F) : (hot ? 0xA8420A : 0x5E2508), 100);
 }
 static void fl_bgdraw(struct dps *d, float s, int unl) {
-    struct lrect v[48], *p = v; float x = d->rx, y = d->ry, w = d->rw, h = d->rh, i = 1.5f * s, hd = 24 * s;
+    struct lrect v[64], *p = v; float x = d->rx, y = d->ry, w = d->rw, h = d->rh, i = 1.5f * s, hd = 24 * s;
     p = shp_box(p, x, y, w, h, s, unl ? 0xFFCC00 : 0xC9D2DA);
     p = shp(p, LK_CUTTOP, x + i, y + i, w - 2 * i, hd - i, 6.4f * s, 0xC04000, 100);
     p = shp(p, LK_RECT, x + i, y + hd - 1.5f * s, w - 2 * i, 1.5f * s, 0, 0xF0701E, 100);
     p = shp_btn(p, d->mbx, d->mby, d->mbw, d->bh, s, d->ui_btn == 1, 1);
+    p = shp_btn(p, d->vbx, d->by, d->vbw, d->bh, s, d->ui_btn == 4, 1);
     p = shp_btn(p, d->bx, d->by, d->bw, d->bh, s, d->ui_btn == 2, 0);
     p = shp_btn(p, d->cbx, d->by, d->cbw, d->bh, s, d->ui_btn == 3, 0);
     if (!d->cmp) p = shp(p, LK_RECT, x + 10 * s, y + 84 * s, w - 20 * s, 1 * s, 0, 0x00B4D2, 80);
@@ -585,11 +631,11 @@ static void fl_bgdraw(struct dps *d, float s, int unl) {
     lx_layer(d, "dpsBG", &d->bg_key, v, (int)(p - v));
 }
 static void fl_bars(struct dps *d, float s) {
-    struct lrect v[12], *p = v; float x = d->rx + 10 * s, w = d->rw - 20 * s; long long top = d->ui_n ? d->ui_sk[0].dmg : 0;
+    struct lrect v[24], *p = v; float x = d->rx + 10 * s, w = d->rw - 20 * s; long long top = d->ui_n ? d->ui_sk[0].dmg : 0;
     if (!d->cmp) for (int r = 0; r < d->ui_n; r++) {
         float y = d->ry + (90 + 19 * r) * s, f = top > 0 ? (float)((double)d->ui_sk[r].dmg / (double)top) : 0; if (f < 0.01f) f = 0.01f; if (f > 1) f = 1;
         p = shp(p, LK_RECT, x, y, w, 17 * s, 0, 0x16202C, 100);
-        p = shp(p, LK_RECT, x, y, w * f, 17 * s, 0, r ? 0x1F5278 : 0x2C6C9C, 100);
+        p = shp(p, LK_RECT, x, y, w * f, 17 * s, 0, d->view ? (r == d->ui_me ? 0x9A4A10 : 0x1F5278) : r ? 0x1F5278 : 0x2C6C9C, 100);
     }
     lx_layer(d, "dpsBR", &d->br_key, v, (int)(p - v));
 }
@@ -747,10 +793,69 @@ static void bd_text(struct dps *d, float s, long long now) {
     }
 }
 static void bd_clear(struct dps *d, float s) { wc e[1]; e[0] = 0; for (int i = 15; i < 71; i++) fl_text(d, i, d->bdx, d->bdy, 13 * s, "FFFFFF", e); }
+/* ---- damage of every player nearby: the server sends each hit to everyone who can see its target, with the entity that gets the credit for it
+   (the hero, also for hits of their summons, team-up and traps) ---- */
+static int pl_me(struct dps *d, const struct sk *v, int n) { if (d->pl_mine[0]) for (int i = 0; i < n; i++) if (streq(v[i].name, d->pl_mine)) return i; return -1; }
+static void pl_show(struct dps *d, long long now, long long *dmg, long long *dps, long long *secs, int *mode) {
+    static struct sk v[NPL]; dlock(d); int vn = d->npl; mcopy(v, d->pl, (u32)vn * sizeof v[0]); long long t0 = d->pl_t0, tl = d->pl_tlast; *dmg = d->srv ? sround(d->pl_sdmg) : d->pl_dmg; dunlock(d);
+    long long idle = now - tl, cap = (long long)DPS_IDLE * d->freq, dur = vn ? tl - t0 + (idle < cap ? idle : 0) : 0;
+    *mode = !vn ? 0 : idle < cap ? 1 : idle < (long long)DPS_GAP * d->freq ? 2 : 3; *secs = dur / d->freq; *dps = dur >= d->freq / 4 ? (long long)((double)*dmg * (double)d->freq / (double)dur) : 0;
+    d->ui_sum = 0; for (int i = 0; i < vn; i++) { if (d->srv) v[i].dmg = sround(v[i].sdmg); d->ui_sum += v[i].dmg; }
+    sk_sort(v, vn); int me = pl_me(d, v, vn); d->ui_n = vn > 10 ? 10 : vn;
+    for (int r = 0; r < d->ui_n; r++) { int i = r == 9 && me > 9 ? me : r; mcopy(&d->ui_sk[r], &v[i], sizeof v[0]); d->ui_rank[r] = i + 1; }      /* your own row always shows */
+    d->ui_me = me > 9 ? 9 : me;
+}
+#ifndef MOCK
+static u8 *bf_game(void);
+static u8 *bf_avatar(void);
+#define world_entity ((u8 *(*)(void *, u64, int))(MHO_BASE + 0x14109c0))   /* EntityManager::GetEntity as a WorldEntity (game, id, flags) */
+static int ptr_ok(u64 p);
+/* the name of the player behind an entity: 0 when it is not a hero. Same steps as the game's AMarvelEntity::GetInWorldPlayerName */
+static int pl_name(u8 *game, u64 id, char *out, int cap) {
+    u8 *e = world_entity(game, id, 0); if (!ptr_ok((u64)e)) return 0;
+    u8 *av = ((u8 *(*)(void *))(MHO_BASE + 0x14105e0))(e); if (!ptr_ok((u64)av)) return 0;
+    u8 *s = av + 0x8f0; const char *c = *(const char **)(s + 0x40);
+    if (!c) c = *(u64 *)(s + 0x20) >= 16 ? *(const char **)(s + 8) : (const char *)(s + 8);
+    if ((u64)c <= 0x10000 || (u64)c >= 0x00007fffffffffffULL) return 0;
+    int n = 0; while (c[n] && n < cap - 1) { if ((u8)c[n] < 0x20) return 0; out[n] = c[n]; n++; } out[n] = 0;
+    if (n && av == bf_avatar()) copy(st.d.pl_mine, out, sizeof st.d.pl_mine);
+    return n > 0;
+}
+static int pl_counts(u8 *game, u64 target) {                /* characters only (the game's Agent class): no crates, barrels and the like */
+    u8 *e = world_entity(game, target, 0); if (!ptr_ok((u64)e)) return 0;
+    return ptr_ok((u64)((u8 *(*)(void *))(MHO_BASE + 0x1410570))(e));
+}
+static void pl_hit(u64 target, u64 owner, u64 flags, long long dmg, float fac) {
+    struct dps *d = &st.d; if (!d->on || !(flags & 1) || dmg <= 0 || !owner || owner == target || d->freq <= 0) return;      /* flag 1: a hit on an enemy */
+    u8 *game = bf_game(); if (!game || !pl_counts(game, target)) return;
+    char nm[32]; long long now = ticks(); int k = -1; double sd = (double)dmg * (double)fac;
+    int fresh = d->pl_tlast && now - d->pl_tlast > (long long)DPS_GAP * d->freq;
+    if (!fresh) for (int i = 0; i < d->npl; i++) if (d->plid[i] == owner) { k = i; break; }
+    if (k < 0 && !pl_name(game, owner, nm, sizeof nm)) return;
+    dlock(d);
+    if (fresh) { d->npl = 0; d->pl_dmg = 0; d->pl_sdmg = 0; }
+    if (!d->npl) d->pl_t0 = now;
+    if (k < 0) {                                            /* a new player, or one who switched heroes */
+        for (int i = 0; i < d->npl; i++) if (streq(d->pl[i].name, nm)) k = i;
+        if (k < 0 && d->npl < NPL) { k = d->npl++; u8 *z = (u8 *)&d->pl[k]; for (u32 i = 0; i < sizeof d->pl[k]; i++) z[i] = 0; copy(d->pl[k].name, nm, sizeof d->pl[k].name); }
+        if (k >= 0) d->plid[k] = owner;
+    }
+    if (k >= 0) { struct sk *q = &d->pl[k]; q->hits++; if (flags & 0x80) q->brutals++; else if (flags & 8) q->crits++; q->dmg += dmg; q->sdmg += sd; d->pl_dmg += dmg; d->pl_sdmg += sd; d->pl_tlast = now; }
+    dunlock(d);
+}
+#endif
+/* a resized window moves the HUD's parent clips: measure them again, a few times while the HUD settles */
+static void geom_check(u8 *cv) {
+    static float gw, gh; static int left; if (!cv) return;
+    float cw = *(float *)(cv + 0x70), ch = *(float *)(cv + 0x74); if (!(cw >= 320 && ch >= 240 && cw < 20000 && ch < 20000)) return;
+    if (cw != gw || ch != gh) { if (gw > 0) left = 241; gw = cw; gh = ch; }
+    if (left > 0 && --left % 40 == 0) { st.d.fl_gbase = 0; for (int i = 0; i < st.np; i++) st.p[i].chain = 0; }
+}
 H MS void dps_draw(u8 *obj, u8 *cv) {
     struct dps *d = &st.d;
     if (!d->init) dps_init();
     d->frames++;
+    geom_check(cv);
     if (!d->on) fl_show(d, 0);                                      /* only when switched off by command: the text hides with its clip otherwise */
     if (!d->on || !cv) { d->rect_ok = 0; return; }
     float cw = *(float *)(cv + 0x70), ch = *(float *)(cv + 0x74);
@@ -770,7 +875,7 @@ H MS void dps_draw(u8 *obj, u8 *cv) {
     d->rx = x; d->ry = y; d->rw = w; d->rh = h;
     d->hx = x + w - 16 * s; d->hy = y + h - 16 * s; d->hs = 24 * s;
     d->bh = 16 * s; d->by = y + 4.5f * s; d->mby = d->by;                                 /* header buttons: Client / Server, Reset, fold */
-    d->cbw = 18 * s; d->cbx = x + w - d->cbw - 9 * s; d->bw = 48 * s; d->bx = d->cbx - d->bw - 4 * s; d->mbw = 56 * s; d->mbx = d->bx - d->mbw - 4 * s; d->rect_ok = 1;
+    d->cbw = 18 * s; d->cbx = x + w - d->cbw - 9 * s; d->bw = 48 * s; d->bx = d->cbx - d->bw - 4 * s; d->mbw = 56 * s; d->mbx = d->bx - d->mbw - 4 * s; d->vbw = 60 * s; d->vbx = d->mbx - d->vbw - 4 * s; d->rect_ok = 1;
     {   /* hover: the list of the last fights opens under the meter and the skill breakdown beside it (above / left when there is no room) */
         float rowh = 17 * s, lh = rowh * 11 + 8 * s, ly = y + h + 4 * s;
         if (ly + lh > ch) ly = y - lh - 4 * s; if (ly < 0) ly = 0;
@@ -778,7 +883,7 @@ H MS void dps_draw(u8 *obj, u8 *cv) {
         if (bx2 + bw2 > cw) bx2 = x - bw2 - 6 * s; if (bx2 < 0) bx2 = 0; if (by2 + bh2 > ch) by2 = ch - bh2; if (by2 < 0) by2 = 0;
         float mx = (float)d->fl_mx, my = (float)d->fl_my; int was = d->hover;
         int inm = mx >= x && mx < x + w && my >= y + 24 * s && my < y + h;       /* not over the header: its buttons should not open the lists */
-        d->ui_btn = !(my >= d->by && my < d->by + d->bh) ? 0 : mx >= d->mbx && mx < d->mbx + d->mbw ? 1 : mx >= d->bx && mx < d->bx + d->bw ? 2 : mx >= d->cbx && mx < d->cbx + d->cbw ? 3 : 0;
+        d->ui_btn = !(my >= d->by && my < d->by + d->bh) ? 0 : mx >= d->vbx && mx < d->vbx + d->vbw ? 4 : mx >= d->mbx && mx < d->mbx + d->mbw ? 1 : mx >= d->bx && mx < d->bx + d->bw ? 2 : mx >= d->cbx && mx < d->cbx + d->cbw ? 3 : 0;
         float pad = 10 * s, ux0 = x, ux1 = x + w, uy0 = y, uy1 = y + h;   /* once open, everything between the meter, the list and the breakdown (gaps included) keeps it open */
         if (ly < uy0) uy0 = ly; if (ly + lh > uy1) uy1 = ly + lh;
         if (bx2 < ux0) ux0 = bx2; if (bx2 + bw2 > ux1) ux1 = bx2 + bw2; if (by2 < uy0) uy0 = by2; if (by2 + bh2 > uy1) uy1 = by2 + bh2;
@@ -806,6 +911,7 @@ H MS void dps_draw(u8 *obj, u8 *cv) {
         if (dur < d->freq / 4) dps = 0;                            /* too short to be meaningful */
         d->ui_sum = 0; for (int i = 0; i < vn; i++) { if (d->srv) v[i].dmg = sround(v[i].sdmg); d->ui_sum += v[i].dmg; }
         sk_sort(v, vn); d->ui_n = vn > 5 ? 5 : vn; mcopy(d->ui_sk, v, (u32)d->ui_n * sizeof v[0]);
+        if (d->view) pl_show(d, now, &dmg, &dps, &secs, &mode);
         d->ui_dmg = dmg; d->ui_dps = dps; d->ui_secs = secs; d->ui_mode = mode; d->ui_t = now;
         d->hh = d->cmp ? 94.0f : 108.0f + 19.0f * d->ui_n;
     }
@@ -821,24 +927,27 @@ H MS void dps_draw(u8 *obj, u8 *cv) {
         fl_show(d, 1); fl_bgdraw(d, s, st.unlocked); fl_bars(d, s);
 #define T(i, tx, ty, tw, em, rgb) (*p = 0, fl_text2(d, i, tx, ty, tw, em, rgb, b))
         float by = d->by + 0.5f * s, xr = x + w - 12 * s;
-        p = wput(b, "DAMAGE METER"); T(72, x + 11 * s, y + 3.5f * s, 0, 13 * s, "FFFFFF");
+        p = wput(b, "DAMAGE"); T(72, x + 11 * s, y + 3.5f * s, 0, 13 * s, "FFFFFF");
         p = wput(b, d->srv ? "SERVER" : "CLIENT"); T(71, d->mbx, by, d->mbw, 11 * s, "FFFFFF");
+        p = wput(b, d->view ? "PLAYERS" : "SKILLS"); T(89, d->vbx, by, d->vbw, 11 * s, "FFFFFF");
         p = wput(b, "RESET"); T(3, d->bx, by, d->bw, 11 * s, "FFFFFF");
         p = wput(b, d->cmp ? "+" : "-"); T(78, d->cbx, by - s, d->cbw, 12 * s, "FFFFFF");
-        p = wput(b, "DPS"); T(73, x + 12 * s, y + 27 * s, 0, 12 * s, "78C8FF");
+        p = wput(b, d->view ? "TEAM DPS" : "DPS"); T(73, x + 12 * s, y + 27 * s, 0, 12 * s, "78C8FF");
         p = wshort(b, d->ui_dps); T(0, x + 11 * s, y + 37 * s, 0, 35 * s, "FFDC50");
         p = wput(b, "DAMAGE"); T(74, x + 142 * s, y + 29 * s, 0, 12 * s, "78C8FF");
         p = wshort(b, d->ui_dmg); T(1, xr - 90 * s, y + 27 * s, -90 * s, 15 * s, "FFFFFF");
         p = wput(b, "TIME"); T(75, x + 142 * s, y + 47 * s, 0, 12 * s, "78C8FF");
         p = wtime(b, d->ui_secs); T(2, xr - 90 * s, y + 45 * s, -90 * s, 15 * s, "FFFFFF");
         p = wput(b, state); T(76, xr - 120 * s, y + 64 * s, -120 * s, 12 * s, mode == 1 ? "78FF78" : "A8B4C0");
-        for (int r = 0; r < 5; r++) {
-            float ty = y + (90 + 19 * r) * s;
-            if (d->cmp || r >= d->ui_n) { fl_text2(d, 79 + 2 * r, x, y, 0, 12 * s, "FFFFFF", e0); fl_text2(d, 80 + 2 * r, x, y, 0, 12 * s, "FFFFFF", e0); continue; }
-            p = wput(b, d->ui_sk[r].name); T(79 + 2 * r, x + 14 * s, ty, 0, 12.5f * s, "FFFFFF");
-            p = wshort(b, d->ui_sk[r].dmg); p = wput(p, "   "); p = wpct(p, d->ui_sk[r].dmg, d->ui_sum); T(80 + 2 * r, xr - 122 * s, ty, -120 * s, 12.5f * s, "FFFFFF");
+        for (int r = 0; r < 10; r++) {
+            float ty = y + (90 + 19 * r) * s; int f1 = r < 5 ? 79 + 2 * r : 90 + 2 * (r - 5), f2 = f1 + 1;      /* the two text fields of a row: 79-88, 90-99 */
+            if (d->cmp || r >= d->ui_n) { fl_text2(d, f1, x, y, 0, 12 * s, "FFFFFF", e0); fl_text2(d, f2, x, y, 0, 12 * s, "FFFFFF", e0); continue; }
+            p = b; if (d->view) { p = wint(p, d->ui_rank[r]); p = wput(p, "  "); }
+            p = wput(p, d->ui_sk[r].name); T(f1, x + 14 * s, ty, 0, 12.5f * s, "FFFFFF");
+            p = wshort(b, d->ui_sk[r].dmg); p = wput(p, "   "); if (d->view && d->ui_dps > 0 && d->ui_sum > 0) { p = wshort(p, (long long)((double)d->ui_dps * (double)d->ui_sk[r].dmg / (double)d->ui_sum)); p = wput(p, "/s   "); } p = wpct(p, d->ui_sk[r].dmg, d->ui_sum); T(f2, xr - 152 * s, ty, -150 * s, 12.5f * s, "FFFFFF");
         }
         if (d->cmp) p = b;
+        else if (d->view) p = wput(b, d->ui_n ? "Damage of every player near you" : "No player near you has done damage yet");
         else if (!d->srv) p = wput(b, "Damage as shown on screen");
         else if (!d->fseen) p = wput(b, "The server sent no real damage yet");
         else {                                                      /* how much of the shown damage really landed */
@@ -847,15 +956,7 @@ H MS void dps_draw(u8 *obj, u8 *cv) {
         }
         T(77, x + 12 * s, y + h - 18 * s, 0, 11 * s, d->srv && !d->fseen ? "FF9A7A" : "8896A5");
 #undef T
-    } else {                                                        /* no HUD movie: plain canvas version */
-        tile(cv, tex, x, y, w, h, 0.02f, 0.05f, 0.09f, 0.85f); tile(cv, tex, x, y, w, 24 * s, 0.75f, 0.25f, 0.0f, 1.0f);
-        if (st.unlocked) { float t = 2 * s; tile(cv, tex, x, y, w, t, 1, 0.8f, 0, 1); tile(cv, tex, x, y + h - t, w, t, 1, 0.8f, 0, 1); tile(cv, tex, x, y, t, h, 1, 0.8f, 0, 1); tile(cv, tex, x + w - t, y, t, h, 1, 0.8f, 0, 1); }
-        tile(cv, tex, d->mbx, d->mby, d->mbw, d->bh, 0.09f, 0.25f, 0.37f, 1); tile(cv, tex, d->bx, d->by, d->bw, d->bh, 0.37f, 0.15f, 0.03f, 1); tile(cv, tex, d->cbx, d->by, d->cbw, d->bh, 0.37f, 0.15f, 0.03f, 1);
-        p = wput(b, d->srv ? "Server" : "Client"); *p = 0; text(cv, font, d->mbx + 6 * s, d->mby, b, 0.8f * s, 255, 255, 255);
-        p = wput(b, "Reset"); *p = 0; text(cv, font, d->bx + 6 * s, d->by, b, 0.8f * s, 255, 255, 255);
-        p = wput(b, "DPS  "); p = wshort(p, d->ui_dps); *p = 0; text(cv, d->font2 ? d->font2 : font, x + 12 * s, y + 28 * s, b, (d->font2 ? 0.9f : 1.6f) * s, 255, 220, 80);
-        p = wput(b, "Damage "); p = wshort(p, d->ui_dmg); p = wput(p, "   "); p = wtime(p, d->ui_secs); p = wput(p, "   "); p = wput(p, state); *p = 0; text(cv, font, x + 12 * s, y + 62 * s, b, 0.9f * s, 255, 255, 255);
-    }
+    } else d->rect_ok = 0;                                          /* login and loading screens have no HUD: nothing to show or click */
     if (fl) {   /* history list: header in text 4, rows in 5..14 (empty when the mouse is elsewhere) */
         float rowh = 17 * s; wc e[1]; e[0] = 0;
         if (d->hover) { p = wput(b, d->nhist ? "LAST FIGHTS" : "NO FIGHTS YET"); *p = 0; fl_text(d, 4, d->hlx + 10 * s, d->hly + 3 * s, 13 * s, "78C8FF", b); } else fl_text(d, 4, d->hlx, d->hly, 13 * s, "78C8FF", e);
@@ -882,7 +983,7 @@ static int dps_msg(MSG *m) {
     float mx = (short)(m->lParam & 0xffff), my = (short)((m->lParam >> 16) & 0xffff);
     int in = mx >= d->rx && mx < d->rx + d->rw && my >= d->ry && my < d->ry + d->rh;
     int lst = d->hover && ((mx >= d->hlx && mx < d->hlx + d->hlw && my >= d->hly && my < d->hly + d->hlh) || (mx >= d->bdx && mx < d->bdx + d->bdw && my >= d->bdy && my < d->bdy + d->bdh));
-    int row = my >= d->by - 3 && my < d->by + d->bh + 3, btn = !row ? 0 : mx >= d->mbx - 2 && mx < d->mbx + d->mbw + 2 ? 1 : mx >= d->bx - 2 && mx < d->bx + d->bw + 2 ? 2 : mx >= d->cbx - 2 && mx < d->cbx + d->cbw + 3 ? 3 : 0;
+    int row = my >= d->by - 3 && my < d->by + d->bh + 3, btn = !row ? 0 : mx >= d->vbx - 2 && mx < d->vbx + d->vbw + 2 ? 4 : mx >= d->mbx - 2 && mx < d->mbx + d->mbw + 2 ? 1 : mx >= d->bx - 2 && mx < d->bx + d->bw + 2 ? 2 : mx >= d->cbx - 2 && mx < d->cbx + d->cbw + 3 ? 3 : 0;
     if (lst) in = 1;                                                                                             /* the fight list and the breakdown swallow clicks too */
     if (id == 0x200) {
         if (d->rsz) {
@@ -904,6 +1005,7 @@ static int dps_msg(MSG *m) {
             m->message = 0; return 1;
         }
         if (btn == 1) { d->srv = !d->srv; d->ui_t = 0; dps_save_mode(); m->message = 0; return 1; }
+        if (btn == 4) { d->view = !d->view; d->ui_t = 0; dps_save_mode(); m->message = 0; return 1; }
         if (btn == 3) { d->cmp = !d->cmp; d->ui_t = 0; dps_save_mode(); m->message = 0; return 1; }
         if (btn == 2) { dps_reset(); d->ui_t = 0; m->message = 0; return 1; }
         if (mx >= d->hx && my >= d->hy) { d->rsz = 1; d->rzx = (int)mx; d->rz0 = d->zoom; }
@@ -940,6 +1042,13 @@ static void fac_msg(u8 *msg) {
         v[i] = x;
     }
     if (!v[3]) return;
+    u64 own = 0, rf = 0; long long dmg = 0; int ok = 1;       /* who gets the credit, what kind of hit, and the damage by type */
+#define RD(x) do { u64 x_ = 0; int sh_ = 0; for (;;) { if (p >= e || sh_ > 63) { ok = 0; break; } u8 c_ = *p++; x_ |= (u64)(c_ & 0x7f) << sh_; sh_ += 7; if (!(c_ & 0x80)) break; } (x) = x_; } while (0)
+    { u64 pw = 0, t; if (v[1] & 2) pw = v[3]; else if (!(v[1] & 1)) RD(pw);
+      if (v[1] & 8) own = pw; else if (!(v[1] & 4)) RD(own);
+      if (v[1] & 16) RD(rf);
+      for (int i = 0; i < 3; i++) if (ok && (v[1] & (64u << i))) { RD(t); dmg += (long long)(t & 0xffffffffu); } }
+#undef RD
     float f = 1.0f;
     u8 *uf = *(u8 **)(msg + 8);
     if (ptr_ok((u64)uf)) {
@@ -948,6 +1057,7 @@ static void fac_msg(u8 *msg) {
             for (; a < z; a += 16) if ((*(u32 *)a & 0x1fffffff) == 15) { float t = *(float *)(a + 8); if (t > 0.000001f && t < 1000.0f) { f = t; d->fseen = 1; } }
     }
     fac_set(v[3], f);
+    if (ok) pl_hit(v[3], own, rf, dmg, f);
 }
 
 H MS long long dps_pr_msg(void *conn, void *ctx, u8 *msg) {     /* replaces the call into GameConnection::handlePowerResultMessage */

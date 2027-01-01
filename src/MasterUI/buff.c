@@ -330,7 +330,7 @@ H MS void buff_hidden(u8 *cond) {
 H MS void buff_clear(void) { bf_lock(); bfn = 0; bf_unlock(); }
 /* a character is logged in: the client has a game, and the game has a local player */
 static int bf_logged_in(void) { return bf_player() != 0; }
-static float bf_width(u8 *cv, u8 *font, const wc *t, float sc) { u8 info[0x40]; int xl = 0, yl = 0; for (int i = 0; i < 0x40; i++) info[i] = 0; P_PRINT(cv, 0, &xl, &yl, font, sc, sc, 0, t, info); return (float)xl; }
+static float bf_width(u8 *cv, u8 *font, const wc *t, float sc) { if (uni_need(t)) return uni_text(cv, font, 0, 0, t, sc, 0, 0, 0, 0); u8 info[0x40]; int xl = 0, yl = 0; for (int i = 0; i < 0x40; i++) info[i] = 0; P_PRINT(cv, 0, &xl, &yl, font, sc, sc, 0, t, info); return (float)xl; }
 /* lays bt out in a column, drawing it when asked; returns its height */
 static float bf_flow(u8 *cv, u8 *font, float x, float y, float w, float sc, float lh, float maxh, int draw) {
     float cx = 0, cy = 0, sp = bf_width(cv, font, u"a a", sc) - bf_width(cv, font, u"aa", sc); u32 rgb = 0xd7dfe6;
@@ -341,7 +341,7 @@ static float bf_flow(u8 *cv, u8 *font, float x, float y, float w, float sc, floa
         if (c == 3) { cy += lh * 0.4f; i++; continue; }
         if (c == '\n') { cx = 0; cy += lh; i++; continue; }
         if (c == ' ') { if (cx > 0) cx += sp; i++; continue; }
-        wc t[64]; int k = 0; while (i < bt_n && bt[i] > ' ' && k < 63) t[k++] = bt[i++]; t[k] = 0;
+        wc t[64]; int k = 0; while (i < bt_n && bt[i] > ' ' && k < 63) { if (k && bt[i] >= 0x2e80 && bt[i] < 0xff00 && bt[i] != 0x3001 && bt[i] != 0x3002) break; t[k++] = bt[i++]; } t[k] = 0;   /* Chinese has no spaces: a line may end after any sign */
         float ww = bf_width(cv, font, t, sc);
         if (cx > 0 && cx + ww > w) { cx = 0; cy += lh; }
         if (cy + lh > maxh) return cy;
@@ -405,6 +405,19 @@ static int bf_cell(float mx, float my) {
     int i = r * bf_cols + c; return i < bf_vn ? i : -1;
 }
 static long long bf_left(const struct bfe *b, long long now) { return b->inf ? 0x7fffffffffffffffLL : b->paused ? b->rem : b->end - now; }
+/* is an NPC's conversation box open over this place? The buffs are drawn on top of every window and would cover its text */
+static int bf_covered(float cw, float ch, float x, float y, float w, float h) {
+    for (int i = 0; i < st.np; i++) {
+        struct panel *p = &st.p[i]; if (!same(p->key, "DialogPanel")) continue;
+        if (!alive(p) || !visible(p->obj)) continue;
+        if (!p->chain) panel_chain(p);
+        GV g; gv_of(&g, p->obj); float k = G_ui[3]; if (!(k > 0.1f && k <= 1.01f)) k = 1.0f; k = 1.0f / k;
+        float X = (cw - 1280.0f * k) * 0.5f + k * (p->gpx + (float)gnum(&g, "_x", 0) * p->gsx), Y = (ch - 720.0f * k) * 0.5f + k * (p->gpy + (float)gnum(&g, "_y", 0) * p->gsy);
+        float bw = k * (float)gnum(&g, "_width", 0) * p->gsx, bh = k * (float)gnum(&g, "_height", 0) * p->gsy;
+        return x < X + bw && x + w > X && y < Y + bh && y + h > Y;
+    }
+    return 0;
+}
 static void buff_draw(u8 *cv) {
     struct dps *d = &st.d;
     if (!bf_init) bf_setup();
@@ -435,16 +448,17 @@ static void buff_draw(u8 *cv) {
     }
     int rows = n > 14 ? 14 : n; if (rows < 1) rows = 1;
     float s0 = (float)(int)(ch / 1080.0f + 0.5f); if (s0 < 1.0f) s0 = 1.0f; if (s0 > 3.0f) s0 = 3.0f;
-    float s = s0 * (d->zoom >= 0.5f ? d->zoom : 1.0f);
+    float s = s0;                                                              /* not the damage meter's size (d->zoom) */
     float w = 280 * s, rh = 19 * s, h = rows * rh + 8 * s;
     float px = cw * 0.012f, py = ch * 0.52f, z = 0, gap = 0; int lp = bf_text ? bf_lay_pos : bf_lay_ipos, cols = 1;
     if (!bf_text) {                                                             /* a row above the skill bar, growing to the right, a second one under it after 14 */
-        z = 40 * ch / 1080.0f * (d->zoom >= 0.5f ? d->zoom : 1.0f); gap = 10 * s; cols = 14; int shown = n < 5 && st.unlocked ? 5 : n;
+        z = 40 * ch / 1080.0f; gap = 10 * s; cols = 14; int shown = n < 5 && st.unlocked ? 5 : n;
         rows = (shown + cols - 1) / cols; rh = z + 24 * s; w = (shown < cols ? shown : cols) * (z + gap) + gap; h = rows * rh + 6 * s;
         px = cw * 0.5f - 0.205f * ch; py = ch * 0.855f - h;
     }
     if (lp >= 0) { px += st.lay[lp].dx; py += st.lay[lp].dy; }
     if (px > cw - w) px = cw - w; if (py > ch - h) py = ch - h; if (px < 0) px = 0; if (py < 0) py = 0;
+    if (!st.unlocked && bf_covered(cw, ch, px, py, w, h)) { bf_rect_ok = 0; return; }
     bf_rx = px; bf_ry = py; bf_rw = w; bf_rh = h; bf_rect_ok = 1;
     u8 *font = d->font, *tex = d->tex;
     u32 saved = *(u32 *)(cv + 0x88); float sx = *(float *)(cv + 0x78), sy = *(float *)(cv + 0x7c); u8 *sfont = *(u8 **)(cv + 0x60);
