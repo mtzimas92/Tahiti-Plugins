@@ -2,6 +2,8 @@
 // detours that replace the patch's call-site hooks, and makes the bigger mouse cursor. Every address is checked first.
 #include "MasterUI.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -16,6 +18,8 @@ extern "C"
 extern uint8_t* MHO_BASE;
 extern int G_cw, G_ch;  // canvas size in pixels
 extern float G_ui[6];
+extern unsigned G_cursor[2];  // color and shape set with /cursor
+int cursor_name(uint64_t name, char* out, int size);
 extern uint8_t* orig_update;
 extern uint8_t* orig_pr;
 extern void *imp_QueryPerformanceCounter, *imp_QueryPerformanceFrequency;
@@ -23,7 +27,7 @@ extern void *imp_PeekMessageW, *imp_CreateFileW, *imp_ReadFile, *imp_WriteFile, 
 extern const uint8_t* skill_blob;
 extern const uint8_t* buff_blob;
 extern const uint8_t* costume_blob;
-extern int craft_ready, run_ready;
+extern int craft_ready, run_ready, sort_ready, bulk_ready;
 extern uint64_t (*orig_send)(uint8_t*, uint8_t*);
 uint64_t hook_send(uint8_t* conn, uint8_t* msg);
 
@@ -339,7 +343,7 @@ using CreateIconIndirectFn = HICON WINAPI(PICONINFO);
 CurFindFn* g_curFindOriginal = nullptr;
 CreateIconIndirectFn* g_createIconOriginal = nullptr;
 
-struct CurEnt { uint64_t key; void* cur; float inv; };
+struct CurEnt { uint64_t key; void* cur; float inv; unsigned color, shape; };
 constexpr int kNumCur = 28;
 CurEnt g_cur[kNumCur];
 uint64_t g_curLast = 0;
@@ -397,7 +401,74 @@ void Resample(const uint8_t* src, int w, int h, uint32_t* dst, int W, int H)
     }
 }
 
-HICON MakeScaledIcon(const ICONINFO* ii, float s)
+// How far a point is from the edge of a cursor shape, below 0 inside. The point and the result are parts of the cursor's size.
+float ShapeDistance(int shape, float x, float y)
+{
+    const auto polygon = [x, y](const float (*p)[2], int n)
+    {
+        float best = 9.0f;
+        bool inside = false;
+        for (int i = 0, j = n - 1; i < n; j = i++)
+        {
+            const float ex = p[j][0] - p[i][0], ey = p[j][1] - p[i][1], wx = x - p[i][0], wy = y - p[i][1];
+            const float t = std::clamp((wx * ex + wy * ey) / (ex * ex + ey * ey), 0.0f, 1.0f);
+            best = (std::min)(best, std::hypot(wx - ex * t, wy - ey * t));
+            if ((p[i][1] > y) != (p[j][1] > y) && x < ex * (y - p[i][1]) / ey + p[i][0]) inside = !inside;
+        }
+        return inside ? -best : best;
+    };
+    const float ax = std::fabs(x - 0.5f), ay = std::fabs(y - 0.5f), r = std::hypot(ax, ay);
+    const auto bars = [ax, ay](float from, float to, float half)  // the four arms of a cross
+    {
+        const float along = (std::max)(ax, ay), across = (std::min)(ax, ay);
+        return (std::max)((std::max)(from - along, along - to), across - half);
+    };
+    static const float arrow[][2] = { { 0.06f, 0.05f }, { 0.06f, 0.77f }, { 0.23f, 0.61f }, { 0.35f, 0.89f }, { 0.47f, 0.84f }, { 0.35f, 0.57f }, { 0.58f, 0.57f } };
+    static const float dart[][2] = { { 0.05f, 0.05f }, { 0.33f, 0.80f }, { 0.43f, 0.43f }, { 0.80f, 0.33f } };
+    switch (shape)
+    {
+    case 1: return polygon(arrow, 7);
+    case 2: return polygon(dart, 4);
+    case 3: return bars(0.10f, 0.42f, 0.035f);
+    case 4: return std::fabs(r - 0.33f) - 0.045f;
+    case 5: return r - 0.15f;
+    default: return (std::min)((std::min)(std::fabs(r - 0.27f) - 0.03f, bars(0.20f, 0.44f, 0.03f)), r - 0.05f);
+    }
+}
+
+constexpr float kShapeSize = 0.65f;  // part of the game's 64 pixel picture that a shape uses
+
+// A shape in one color with a dark edge (a light one around dark colors).
+void DrawShape(int shape, unsigned color, uint32_t* dst, int W, int H)
+{
+    const float size = (std::min)(W, H) * kShapeSize;
+    const float edge = (std::max)(1.3f, size * 0.035f);
+    const float R = static_cast<float>(color >> 16 & 255), G = static_cast<float>(color >> 8 & 255), B = static_cast<float>(color & 255);
+    const float border = R * 0.3f + G * 0.59f + B * 0.11f < 70.0f ? 235.0f : 12.0f;
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++)
+        {
+            const float d = ShapeDistance(shape, (x + 0.5f) / size, (y + 0.5f) / size) * size;
+            const float a = std::clamp(0.5f + edge - d, 0.0f, 1.0f), f = std::clamp(0.5f - d, 0.0f, 1.0f);
+            const auto mix = [f, border](float c) { return static_cast<uint32_t>(border + (c - border) * f + 0.5f); };
+            const uint32_t A = static_cast<uint32_t>(a * 255.0f + 0.5f);
+            dst[y * W + x] = A ? A << 24 | mix(R) << 16 | mix(G) << 8 | mix(B) : 0;
+        }
+}
+
+// The game's picture in one color: the brightness of each pixel stays.
+void Tint(uint32_t* px, int count, unsigned color)
+{
+    for (int i = 0; i < count; i++)
+    {
+        const uint32_t p = px[i];
+        const uint32_t v = (std::max)({ p >> 16 & 255, p >> 8 & 255, p & 255 });
+        px[i] = (p & 0xFF000000) | (color >> 16 & 255) * v / 255 << 16 | (color >> 8 & 255) * v / 255 << 8 | (color & 255) * v / 255;
+    }
+}
+
+// shape 0 keeps the game's picture, tint 0 its colors
+HICON MakeIcon(const ICONINFO* ii, float s, unsigned tint, unsigned shape)
 {
     if (!ii->hbmColor || !ii->hbmMask) return nullptr;
     BITMAP bm{};
@@ -451,7 +522,12 @@ HICON MakeScaledIcon(const ICONINFO* ii, float s)
     uint32_t* bits = nullptr;
     HBITMAP color = CreateDIBSection(nullptr, &di, DIB_RGB_COLORS, reinterpret_cast<void**>(&bits), nullptr, 0);
     if (!color || !bits) { if (color) DeleteObject(color); return nullptr; }
-    Resample(px.data(), w, h, bits, W, H);
+    if (shape) DrawShape(static_cast<int>(shape), tint ? tint : 0xFFFFFF, bits, W, H);
+    else
+    {
+        Resample(px.data(), w, h, bits, W, H);
+        if (tint) Tint(bits, W * H, tint);
+    }
 
     const int stride = ((W + 15) >> 4) << 1;
     std::vector<uint8_t> nm(static_cast<size_t>(stride) * H, 0);
@@ -468,6 +544,11 @@ HICON MakeScaledIcon(const ICONINFO* ii, float s)
         n.hbmColor = color;
         n.xHotspot = static_cast<DWORD>(ii->xHotspot * s + 0.5f);
         n.yHotspot = static_cast<DWORD>(ii->yHotspot * s + 0.5f);
+        if (shape)
+        {
+            const float at = (std::min)(W, H) * kShapeSize * (shape <= 2 ? 0.05f : 0.5f);  // the tip of the arrows, the middle of the rest
+            n.xHotspot = n.yHotspot = static_cast<DWORD>(at);
+        }
         if (n.xHotspot > static_cast<DWORD>(W - 1)) n.xHotspot = W - 1;
         if (n.yHotspot > static_cast<DWORD>(H - 1)) n.yHotspot = H - 1;
         icon = g_createIconOriginal(&n);
@@ -484,7 +565,16 @@ HICON WINAPI CreateIconIndirectHook(PICONINFO ii)
 
     const float inv = CursorInv();
     HICON cur = nullptr;
-    if (inv != 1.0f && ii) cur = MakeScaledIcon(ii, 1.0f / inv);
+    // Color and shape are for the normal and the attack cursor. The others (talk, buy, pick up ...) tell the player something.
+    unsigned color = G_cursor[0], shape = G_cursor[1];
+    if (color || shape)
+    {
+        char name[160];
+        cursor_name(g_curLast, name, sizeof(name));
+        const char* leaf = std::strrchr(name, '.');
+        if (!leaf || (_stricmp(leaf, ".Cursor_Default") != 0 && _stricmp(leaf, ".Cursor_Attack") != 0)) color = shape = 0;
+    }
+    if (ii && (inv != 1.0f || color || shape)) cur = MakeIcon(ii, 1.0f / inv, color, shape);
     if (!cur) cur = g_createIconOriginal(ii);
     if (cur)  // remember which UI size this texture's cursor was made for
     {
@@ -494,7 +584,7 @@ HICON WINAPI CreateIconIndirectHook(PICONINFO ii)
             if (g_cur[i].cur && g_cur[i].key == g_curLast) { at = i; break; }
             if (!g_cur[i].cur && at < 0) at = i;
         }
-        if (at >= 0) g_cur[at] = { g_curLast, cur, inv };
+        if (at >= 0) g_cur[at] = { g_curLast, cur, inv, G_cursor[0], G_cursor[1] };
     }
     return cur;
 }
@@ -510,7 +600,7 @@ void** __fastcall CurFindHook(void* map, uint64_t key)
     for (int i = 0; i < kNumCur; i++)
         if (g_cur[i].cur && g_cur[i].key == key)
         {
-            if (g_cur[i].inv != inv) return nullptr;  // made for another size: the game makes it again
+            if (g_cur[i].inv != inv || g_cur[i].color != G_cursor[0] || g_cur[i].shape != G_cursor[1]) return nullptr;  // made for another size or look: the game makes it again
             *v = g_cur[i].cur;
             return v;
         }
@@ -651,6 +741,29 @@ void SetupRun(Feature& feature)
     static const uint8_t send[] = { 0x44, 0x8B, 0x41, 0x10, 0x45, 0x33, 0xC9, 0xE9 };                                                                  // ChatClient::SendChatMessage
     if (!feature.Expect(0x17538A0, chatClient, sizeof(chatClient)) || !feature.Expect(0x1A99210, send, sizeof(send))) return;
     run_ready = 1;
+}
+
+// The SORT button of the hero window sorts the bag with the function the stash window uses.
+void SetupSort(Feature& feature)
+{
+    static const uint8_t sorter[] = { 0x40, 0x53, 0x56, 0x57, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x68, 0x48, 0x89, 0x11 };      // InventorySorter
+    static const uint8_t order[] = { 0x48, 0x8B, 0x51, 0x20, 0x4C, 0x8B, 0x49, 0x10, 0x48, 0x8B, 0x49, 0x18 };                // its Sort
+    static const uint8_t move[] = { 0x44, 0x88, 0x4C, 0x24, 0x20, 0x48, 0x89, 0x54, 0x24, 0x10, 0x48, 0x89, 0x4C, 0x24, 0x08 };  // CPlayer::RequestItemMove
+    if (!feature.Expect(0x177AF80, sorter, sizeof(sorter)) || !feature.Expect(0x17CC870, order, sizeof(order)) || !feature.Expect(0x182CE10, move, sizeof(move)) ||
+        !feature.ExpectCall(0x183374E, 0x177AF80) || !feature.ExpectCall(0x18337DF, 0x177AF20) || !feature.ExpectCall(0x1833805, 0x58FEA0)) return;
+    sort_ready = 1;
+}
+
+// SELL ALL and DONATE ALL in the vendor window use the game's own functions for one item; the bag is read as the sort reads it.
+void SetupBulk(Feature& feature)
+{
+    static const uint8_t can[] = { 0x48, 0x89, 0x6C, 0x24, 0x18, 0x56, 0x57, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x8B, 0xF1 };   // CPlayer::CanSellItemToVendor, CanDonateItemToVendor
+    static const uint8_t sell[] = { 0x48, 0x89, 0x5C, 0x24, 0x18, 0x48, 0x89, 0x6C, 0x24, 0x20, 0x57, 0x41, 0x56, 0x41, 0x57 };        // CPlayer::SellItemToVendor
+    static const uint8_t donate[] = { 0x40, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x57, 0x48, 0x81, 0xEC, 0xC0 };                  // CPlayer::DonateItemToVendor
+    if (!sort_ready) { feature.Fail("needs bag sorting"); return; }
+    if (!feature.Expect(0x17DFA40, can, sizeof(can)) || !feature.Expect(0x17DF400, can, sizeof(can)) || !feature.Expect(0x1830000, sell, sizeof(sell)) ||
+        !feature.Expect(0x1810E60, donate, sizeof(donate)) || !feature.ExpectCall(0x1830071, 0x17DFA40) || !feature.ExpectCall(0x1810EE6, 0x17DF400)) return;
+    bulk_ready = 1;
 }
 
 // Item::GetPropertyCompareString colours a higher number green and a lower one red. For costs and cooldowns lower is better, so

@@ -13,7 +13,8 @@ A plugin for the Marvel Heroes Omega client (1.52.0.1700, 64-bit). It is loaded 
 - Unassign button for the current team-up in the roster (needs server support)
 - Stash search
 - Command list (F6) and paste in chat (Ctrl+V)
-- Movable panels and UI scale (`/ui`), mouse cursor size (`/cursor`)
+- SORT button for the bag in the hero window
+- Movable panels and UI scale (`/ui`), mouse cursor size, color and shape (`/cursor`)
 - Health numbers on the target and boss bar
 - Five difficulty buttons on the map (needs server support)
 - Power tooltips that include the server's damage tuning
@@ -37,10 +38,10 @@ Needs Visual Studio with the C++ tools (CMake and Ninja are included). Run `buil
 | `src` | The plugin |
 | `data` | Lists built into the plugin (powers, items, costumes, buffs) |
 | `tools` | Scripts that make those lists |
-| `screens` | Script that adds our controls to five of the game's screens |
+| `screens` | Script that adds our controls to seven of the game's screens |
 | `release` | Script that makes the player zip |
 
-The game's own screen files are not in this repository. To run `screens/make.py`, extract `characterSheet`, `craftingPanel`, `partyHudPanel`, `rosterPanel` and `stashPanel` from `MarvelHUD_SF.upk` into `screens/stock`.
+The game's own screen files are not in this repository. To run `screens/make.py`, extract `characterSheet`, `craftingPanel`, `partyHudPanel`, `rosterPanel`, `stashPanel` and `vendorPanel` from `MarvelHUD_SF.upk` into `screens/stock`.
 
 ## Credits
 

@@ -128,8 +128,46 @@ static int cl_name(u8 *cv, u8 *font, float x, float y, float w, const wc *name, 
 }
 /* the hero window's own button (Data/GFx/MarvelHUD/characterSheet.gfx, made by screens): 1 if it is there. Without it the button is drawn over the window */
 static int ss_get(const GV *t, const char *n, GV *v);                        /* search.c */
+/* sorts the bag as the stash window sorts a tab (CPlayer::SortInventoryItems), the picked sort first and the others after it. k: the row of the SORT list, from 1.
+   The first 60 slots are the bag; the 30 after them are shown in the team-up window and stay as they are, so the moves are asked for here and not by the game's function */
+#define BAG_SLOTS 60
+int sort_ready; static int sort_down;                                        /* sort_down: the left button went down since the last look */
+static void bag_free(u64 *so) {                                              /* the list is given back as the game does it */
+    if (!so[3]) return;
+    if (so[6]) ((void (*)(u64, u64, u64))(*(u64 *)(*(u64 *)so[6] + 0x18)))(so[6], so[3], so[5] - so[3]);
+    else (*(void (**)(u64))(MHO_BASE + 0x1dbbc10))(so[3]);
+}
+static void sort_bag(int k) {
+    static const struct { u64 sort, up; } A[6] = { { 15696087644776634860ull, 1 }, { 7355168345148102960ull, 0 }, { 4927220632031205875ull, 1 },      /* usable by, rarity, type */
+                                                   { 7209309535705570109ull, 1 }, { 18351706984228723292ull, 0 }, { 9932942346348730523ull, 1 } };      /* slot, grade, name */
+    static const unsigned char pick[9] = { 0, 1, 2, 3, 4, 5, 1, 4, 5 };
+    u8 *game = bf_game(), *pl = game && sort_ready ? ((u8 *(*)(void *, int))(MHO_BASE + 0x1754540))(game, 0) : 0; if (!pl || k < 1 || k > 9) return;
+    struct { u64 sort, up; } v[6]; int n = 1, p = pick[k - 1]; u64 bag = 6731158030400100344ull, before = 0;                                             /* PlayerGeneral */
+    v[0].sort = A[p].sort; v[0].up = k > 6 ? !A[p].up : A[p].up;
+    for (int i = 0; i < 6; i++) if (i != p) { v[n].sort = A[i].sort; v[n].up = A[i].up; n++; }
+    void *vec[4] = { v, v + 6, v + 6, 0 };                                                                                                               /* begin, end, end of the room */
+    u64 so[12] = { 0 }, loc[8]; u32 slot = 0; int moves = 0;                                                                                             /* so: the game's InventorySorter, its items from so[3] to so[4] */
+    bf_scope_enter(&before, game);
+    ((void *(*)(void *, u64 *, u8 *, void *))(MHO_BASE + 0x177af80))(so, &bag, pl, vec); ((void (*)(void *))(MHO_BASE + 0x17cc870))(so);
+    for (u8 **it = (u8 **)so[3]; it != (u8 **)so[4]; it++) {
+        if (!*it || *(u32 *)(*it + 0x320) >= BAG_SLOTS) continue;
+        if (*(u32 *)(*it + 0x320) != slot) {
+            ((void *(*)(void *, u64, u64 *, u32))(MHO_BASE + 0x177af20))(loc, *(u64 *)(pl + 0x338), &bag, slot);
+            moves += ((u8 (*)(u8 *, u64, void *, int, int))(MHO_BASE + 0x182ce10))(pl, *(u64 *)(*it + 0x338), loc, 1, 1) != 0;
+            ((void (*)(void *))(MHO_BASE + 0x58fea0))(loc);
+        }
+        slot++;
+    }
+    bag_free(so);
+    bf_scope_leave(&before);
+    { char t[96], *q = put(t, "sort "); q = putn(q, k); q = put(q, " items "); q = putn(q, (int)slot); q = put(q, " moves "); q = putn(q, moves); *q = 0; dlog(t); }
+}
 static int cl_screen(u8 *panel) {
     GV top, row, res, on; gv_of(&top, panel);
+    if (sort_ready && ss_get(&top, "tbueSort", &row)) {
+        if (gv_isobj(&row)) { int k = (int)gnum(&row, "pick", 0); gv_set_bool(&row, "_visible", 1); if (sort_down) { sort_down = 0; gv_set_num(&row, "down", 1); } if (k > 0) { gv_set_num(&row, "pick", 0); sort_bag(k); } }
+        gv_rel(&row);
+    }
     if (!ss_get(&top, "tbueCostumes", &row) || !gv_isobj(&row)) { gv_rel(&row); return 0; }
     gv_set_bool(&row, "_visible", 1);
     if (gnum(&row, "clicked", 0) > 0) { gv_set_num(&row, "clicked", 0); cl_toggle(); }

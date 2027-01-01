@@ -15,6 +15,18 @@ struct ent { u64 ref; u8 cat; };
 const unsigned char *loot_data;
 #include "cmd.h"
 typedef MS u64 (*fn4)(u8*, u64, u64, u64);
+/* what SELL ALL and DONATE ALL may take: 1-5 (Common to Cosmic) for a piece of hero or team-up gear, a ring, a medal or an insignia; 0 for anything else */
+int gear_tier(u8 *entity) {
+    u8 *proto = entity ? *(u8**)(entity + 0x348) : 0; if (!proto || !g_gamedb) return 0;
+    u64 ref = *(u64*)(proto + 8), buf = 0, rarity; u32 lo = 0, hi = table_n;
+    while (lo < hi) { u32 m = (lo + hi) / 2; if (table[m].ref < ref) lo = m + 1; else hi = m; }
+    if (lo >= table_n || table[lo].ref != ref) return 0;
+    int cat = table[lo].cat & 15; if (cat == 5 || cat == 9 || cat == 10 || cat == 11) return 0;      /* artifacts, relics, legendaries and catalysts are kept */
+    u64 *p = get_prop(entity + 0x10, &buf, 0x4480000000000000ULL); if (!p) return 0;
+    rarity = *p; if (rarity == g_invalid_ref) return 0;
+    void *rp = lookup_proto(*(void**)(g_gamedb + 0x380), &rarity); u8 *r = rp ? as_rarity(rp) : 0; if (!r) return 0;
+    int tier = *(int*)(r + 0x90); return tier >= 1 && tier <= 5 ? tier : 0;
+}
 
 #define LF_ON (st.enabled && !st.peek && !st.hold)   /* peek: "Show hidden loot", never saved; hold: the hold-to-show key is down */
 static int filtered(u8 *entity, int *known) {

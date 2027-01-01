@@ -25,10 +25,12 @@ static void buff_draw(u8 *cv);
 static void closet_draw(u8 *cv);
 static void search_draw(u8 *cv);
 static void craft_draw(u8 *cv);
+static void bulk_draw(void);
 static void favs_draw(void);
 static void dpsbar_draw(void);
 static void hp_draw(void);
-static int is_dps_key(const char *k) { return (k[0] == 'D' && k[1] == 'P' && k[2] == 'S' && k[3] == '_') || (k[0] == 'X' && k[1] == 'P' && k[2] == '_') || (k[0] == 'B' && k[1] == 'u' && k[2] == 'f' && k[3] == 'f' && k[4] == '_') || same(k, "Cursor_Size"); }   /* settings kept in the layout file that are not panel positions */
+static int cur_key(const char *k) { return k[0] == 'C' && k[1] == 'u' && k[2] == 'r' && k[3] == 's' && k[4] == 'o' && k[5] == 'r' && k[6] == '_'; }
+static int is_dps_key(const char *k) { return (k[0] == 'D' && k[1] == 'P' && k[2] == 'S' && k[3] == '_') || (k[0] == 'X' && k[1] == 'P' && k[2] == '_') || (k[0] == 'B' && k[1] == 'u' && k[2] == 'f' && k[3] == 'f' && k[4] == '_') || cur_key(k); }   /* settings kept in the layout file that are not panel positions */
 static long long ticks(void) { long long v = 0; ((fQpc)imp_QueryPerformanceCounter)(&v); return v; }
 
 /* when the log is full the older half is dropped; it never grows past its end */
@@ -962,6 +964,7 @@ H MS void dps_render(u8 *obj, u8 *canvas) {                 /* replaces the virt
     box_draw(canvas);
     search_draw(canvas);
     craft_draw(canvas);
+    bulk_draw();
     favs_draw();
     dpsbar_draw();
     closet_draw(canvas);

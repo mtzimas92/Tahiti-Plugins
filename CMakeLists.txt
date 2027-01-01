@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(tbue_plugin VERSION 1.8.0 LANGUAGES C CXX RC)
+project(tbue_plugin VERSION 1.0.0 LANGUAGES C CXX RC)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")  # static CRT: no runtime DLLs next to the game
@@ -10,8 +10,10 @@ add_library(tbue_plugin SHARED
   src/CrashReport.cpp
   src/DifficultyTiers.cpp
   src/DllGuard.cpp
+  src/Hitching.cpp
   src/LiveTuningTooltip.cpp
   src/PowerDesync.cpp
+  src/ShaderCache.cpp
   src/MasterUI.cpp
   src/MasterUI/ui.c
   src/MasterUI/hide.c

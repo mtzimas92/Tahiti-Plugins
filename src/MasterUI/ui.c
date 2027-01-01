@@ -48,7 +48,7 @@ struct hpt { u8 *obj, *cls; int idx, shown, lsz, pad; double lc, lm; float lx, l
 struct hpc { int tick, npos, nneg, nlog, nlog2, loglen, nlog3, pad; u8 *pos[4], *neg[HP_NEG]; struct hpt t[HP_N]; char log[2048]; };
 struct state {
     int loaded, unlocked, drag, ticks;
-    int cur_init, lay_cur;
+    int cur_init, lay_cur, lay_ccol, lay_cshp;
     int grabx, graby; float startdx, startdy;
     int np, nlay, since, scanned, gfxcls, ncls;
     u8 *chatfix; int chatidx;
@@ -62,6 +62,7 @@ struct state st;
 u8 *MHO_BASE;
 volatile unsigned MHO_OFF;
 float G_ui[6];   /* [2],[3]: the UI scale as the game applies it (Jarvis sets them), [5]: mouse cursor size set with /cursor (0 = follow the UI) */
+unsigned G_cursor[2];   /* [0]: mouse cursor color, 0x1000000 | rrggbb (0 = the game's), [1]: its shape, see cur_shapes (0 = the game's) */
 #define gobj_data (*(u8 ***)(MHO_BASE + 0x2c23b88))
 #define gobj_num (*(int *)(MHO_BASE + 0x2c23b90))
 #define get_path_name ((FStr *(*)(u8 *, FStr *, u8 *))(MHO_BASE + 0x79c930))
@@ -322,11 +323,13 @@ static int arg_is(const char *a, const char *w);
 #ifndef MOCK
 #include "search.c"
 #include "craft.c"
+#include "bulk.c"
 #include "favs.c"
 #include "dpsbar.c"
 #else
 static void craft_draw(u8 *cv) { (void)cv; }
 static void favs_draw(void) { }
+static void bulk_draw(void) { }
 static void dpsbar_draw(void) { }
 static int craft_msg(MSG *m) { (void)m; return 0; }
 static void search_draw(u8 *cv) { (void)cv; }
@@ -403,26 +406,79 @@ static void on_idle(void) {
     apply_all();
     chat_depth();
 }
-/* ---- mouse cursor size ----
+static int arg_is(const char *a, const char *w);
+/* ---- mouse cursor size, color and shape ----
    The cursor itself is made by the UI scale code (ui-scale/uihd.c), which reads the wanted size from G_ui[5].
-   Here: the saved setting ("Cursor_Size <percent> 0" in ui_layout.txt) is handed over once at start, and /cursor changes it. */
+   Here: the saved setting ("Cursor_Size <percent> 0" in ui_layout.txt) is handed over once at start, and /cursor changes it. Color and shape are kept the same way
+   ("Cursor_Color <rrr + 1> <ggg>", the two halves of rrggbb, and "Cursor_Shape <number> 0") and read from G_cursor. */
+static const char *const cur_shapes[] = { "game", "arrow", "dart", "cross", "circle", "dot", "target" };   /* drawn in MasterUI.cpp, same order */
+static const struct { const char *name; u32 rgb; } cur_colors[] = {
+    { "red", 0xff3030 }, { "orange", 0xff8c1a }, { "yellow", 0xffe21a }, { "green", 0x35e03c }, { "cyan", 0x22e6f0 }, { "blue", 0x3c8cff },
+    { "purple", 0xa65cff }, { "pink", 0xff5cc8 }, { "white", 0xffffff }, { "black", 0x202020 } };
 static void cur_sync(void) {
     if (st.cur_init) return;
-    st.cur_init = 1; st.lay_cur = -1;
+    st.cur_init = 1; st.lay_cur = st.lay_ccol = st.lay_cshp = -1;
     if (FOFF(F_CUR)) return;
     load_layout();
     st.lay_cur = layout_for("Cursor_Size");
     float v = st.lay_cur >= 0 ? st.lay[st.lay_cur].dx : 0;
     G_ui[5] = v >= 100.0f && v <= 400.0f ? v / 100.0f : 0;
+    st.lay_ccol = layout_for("Cursor_Color"); st.lay_cshp = layout_for("Cursor_Shape");
+    if (st.lay_ccol >= 0) { int hi = (int)st.lay[st.lay_ccol].dx, lo = (int)st.lay[st.lay_ccol].dy; if (hi >= 1 && hi <= 4096 && lo >= 0 && lo < 4096) G_cursor[0] = 0x1000000u | (u32)(hi - 1) << 12 | (u32)lo; }
+    if (st.lay_cshp >= 0) { int k = (int)st.lay[st.lay_cshp].dx; if (k >= 1 && k < (int)(sizeof cur_shapes / sizeof cur_shapes[0])) G_cursor[1] = (u32)k; }
 }
 static char *cur_put(char *d, int pct) {             /* 150 -> "1.5x", 200 -> "2x", 125 -> "1.25x" */
     d = putn(d, (float)(pct / 100)); int f = pct % 100;
     if (f) { *d++ = '.'; *d++ = (char)('0' + f / 10); if (f % 10) *d++ = (char)('0' + f % 10); }
     *d++ = 'x'; return d;
 }
+static const char *after_word(const char *a, const char *w) {     /* what follows the word, or 0 when the text starts with another one */
+    while (*w) if (low(*a++) != *w++) return 0;
+    if (*a && *a != ' ') return 0;
+    while (*a == ' ') a++;
+    return a;
+}
+static int cur_color(const char *a, u32 *out) {      /* a name, "game" or #rrggbb */
+    if (arg_is(a, "game") || arg_is(a, "off") || arg_is(a, "default")) { *out = 0; return 1; }
+    for (int i = 0; i < (int)(sizeof cur_colors / sizeof cur_colors[0]); i++) if (arg_is(a, cur_colors[i].name)) { *out = 0x1000000u | cur_colors[i].rgb; return 1; }
+    if (*a == '#') a++;
+    u32 v = 0; int n = 0;
+    for (; n < 7; n++, a++) { int c = low(*a), x = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; if (x < 0) break; v = v << 4 | (u32)x; }
+    while (*a == ' ') a++;
+    if (n != 6 || *a) return 0;
+    *out = 0x1000000u | v; return 1;
+}
+static int cur_look(const char *a) {                 /* handles colors and shapes: 1 set, 0 not one of them, -1 not a known color or shape */
+    const char *c = after_word(a, "color"), *s = after_word(a, "shape"); u32 v = G_cursor[0]; int shape = -1;
+    if (!c) c = after_word(a, "colour");
+    int reset = arg_is(a, "reset");
+    if (reset) { v = 0; shape = 0; }
+    else {
+        const char *q = s ? s : a;
+        if (!c) for (int i = s ? 0 : 1; i < (int)(sizeof cur_shapes / sizeof cur_shapes[0]); i++) if (arg_is(q, cur_shapes[i])) shape = i;
+        if (shape < 0 && (s || !cur_color(c ? c : a, &v))) return c || s ? -1 : 0;
+    }
+    G_cursor[0] = v; if (shape >= 0) G_cursor[1] = (u32)shape;
+    if (st.lay_ccol >= 0) { st.lay[st.lay_ccol].dx = v ? (float)((v >> 12 & 4095) + 1) : 0; st.lay[st.lay_ccol].dy = v ? (float)(v & 4095) : 0; }
+    if (st.lay_cshp >= 0) { st.lay[st.lay_cshp].dx = (float)G_cursor[1]; st.lay[st.lay_cshp].dy = 0; }
+    if (reset) { G_ui[5] = 0; if (st.lay_cur >= 0) st.lay[st.lay_cur].dx = st.lay[st.lay_cur].dy = 0; }
+    return 1;
+}
+static char *cur_say(char *d) {                      /* "color red, shape cross" */
+    d = put(d, "color "); u32 v = G_cursor[0]; const char *n = v ? 0 : "game";
+    for (int i = 0; i < (int)(sizeof cur_colors / sizeof cur_colors[0]); i++) if (v == (0x1000000u | cur_colors[i].rgb)) n = cur_colors[i].name;
+    if (n) d = put(d, n); else { *d++ = '#'; for (int k = 20; k >= 0; k -= 4) *d++ = "0123456789abcdef"[v >> k & 15]; }
+    d = put(d, ", shape "); return put(d, cur_shapes[G_cursor[1]]);
+}
 static char *cur_cmd(const char *a, char *d) {       /* a: what follows "/cursor" */
     cur_sync();
     while (*a == ' ') a++;
+    int look = cur_look(a);
+    if (look > 0) {
+        int saved = save_layout(); d = put(d, "Mouse cursor: "); d = cur_say(d);
+        return put(d, saved ? ". It changes the next time the cursor changes, for example over an enemy." : ". Could not save ui_layout.txt.");
+    }
+    if (look < 0) return put(d, "Colors: red, orange, yellow, green, cyan, blue, purple, pink, white, black, game or #rrggbb. Shapes: arrow, dart, cross, circle, dot, target, game.");
     int pct = (int)(G_ui[5] * 100.0f + 0.5f), set = 0, ok = 1;
     if (arg_is(a, "auto")) { pct = 0; set = 1; }
     else if (*a) {                                   /* a number: 1.5, 2, 1,25 or 150% */
@@ -433,7 +489,7 @@ static char *cur_cmd(const char *a, char *d) {       /* a: what follows "/cursor
         int pc = *q == '%'; if (pc) q++;
         while (*q == ' ') q++;
         int v = pc || whole >= 50 ? whole : whole * 100 + frac;
-        if (!nd || *q || v < 100 || v > 400) return put(d, "Use: /cursor 1.5 (any size from 1 to 4), /cursor auto (follow the UI size), /cursor (show the setting).");
+        if (!nd || *q || v < 100 || v > 400) return put(d, "Use: /cursor 1.5 (size 1 to 4), /cursor auto (follow the UI size), /cursor color red, /cursor shape cross, /cursor reset.");
         pct = v; set = 1;
     }
     if (set) {
@@ -445,7 +501,7 @@ static char *cur_cmd(const char *a, char *d) {       /* a: what follows "/cursor
     else { float f = G_ui[2]; int now = (FOFF(F_UI) || !(f > 0.1f) || f > 0.99f) ? 100 : (int)(100.0f / f + 0.5f); d = put(d, "follows the UI size (now "); d = cur_put(d, now); *d++ = ')'; }
     *d++ = '.';
     if (set) d = put(d, ok ? " It changes the next time the cursor changes shape." : " It changes the next time the cursor changes shape. Could not save ui_layout.txt.");
-    else d = put(d, " Change it with /cursor 1.5 (1 to 4) or /cursor auto.");
+    else { d = put(d, " Now: "); d = cur_say(d); d = put(d, ". Change it with /cursor 1.5, /cursor auto, /cursor color red, /cursor shape cross or /cursor reset."); }
     return d;
 }
 H MS int hk_peek(MSG *m, void *hwnd, u32 lo, u32 hi, u32 remove) {
@@ -534,11 +590,17 @@ H MS u64 handle_ui(void *mgr, const u8 *msg, u8 *out, void *client) {
         st.unlocked = 0; st.drag = -1;
         d = put(d, save_layout() ? "UI locked and saved." : "UI locked. Could not save ui_layout.txt.");
     } else if (arg_is(a, "reset")) {
-        for (int i = 0; i < st.nlay; i++) { if (same(st.lay[i].key, "DPS_On") || same(st.lay[i].key, "DPS_Size") || same(st.lay[i].key, "XP_On") || same(st.lay[i].key, "Cursor_Size")) continue; st.lay[i].dx = st.lay[i].dy = 0; }
+        for (int i = 0; i < st.nlay; i++) { if (same(st.lay[i].key, "DPS_On") || same(st.lay[i].key, "DPS_Size") || same(st.lay[i].key, "XP_On") || cur_key(st.lay[i].key)) continue; st.lay[i].dx = st.lay[i].dy = 0; }
         st.drag = -1; apply_all();
         d = put(d, save_layout() ? "UI positions reset." : "UI positions reset. Could not save ui_layout.txt.");
     } else d = put(d, "Use: /ui unlock, /ui unlock full, /ui lock, /ui reset");
     *(u16 *)(out + 8) = 0xffff; *(void **)(out + 0x50) = 0;
     str_assign(out + 0x18, st.msg, (u64)(d - st.msg));
     return 1;
+}
+/* the path of the cursor texture with this name (the game keeps its cursors by texture name), for MasterUI.cpp */
+int cursor_name(u64 name, char *out, int n) {
+    out[0] = 0;
+    for (int i = 0, c = gobj_num; i < c; i++) { u8 *o = gobj_data[i]; if (o && *(u64 *)(o + 0x48) == name) return objname(o, out, n); }
+    return 0;
 }

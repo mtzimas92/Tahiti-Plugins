@@ -9,7 +9,7 @@ J = 'sipbuild/out/jarvis/official-1.1.0/x/'; W = 'UnrealEngine3/Binaries/Win64/'
 FILES = {'Data/Game/patch.sip': 'sipbuild/out/balance/patch.sip', W + 'dinput8.dll': J + 'v52/dinput8.dll', W + 'Plugins/TbuePlugin.dll': HERE + '/out/TbuePlugin.dll',
          H + 'hud_manager': 'tooltipfix-x/GFx/MarvelHUD/hud_manager'}
 GAME = 'D:/Marvel Heroes/'
-for n in ('mapWaypointPanel', 'characterSheet', 'craftingPanel', 'stashPanel', 'rosterPanel', 'partyHudPanel'): FILES[H + n + '.gfx'] = GAME + H + n + '.gfx'   # the tested ones
+for n in ('mapWaypointPanel', 'characterSheet', 'craftingPanel', 'stashPanel', 'vendorPanel', 'rosterPanel', 'partyHudPanel'): FILES[H + n + '.gfx'] = GAME + H + n + '.gfx'   # the tested ones
 LICENSES = {D + 'LICENSE-Jarvis.txt': J + 'LICENSE.txt', D + 'LICENSE-ImGui.txt': J + 'ThirdPartyLicenses/ImGui.txt', D + 'LICENSE-MinHook.txt': J + 'ThirdPartyLicenses/MinHook.txt'}
 JARVIS_ZIP = 'c97e892fc97e2affd2d026030e7d0f031a997d4cc39a32f900ec525303ef8ed1'   # as published on GitHub
 read = lambda p: open(os.path.join(root, p), 'rb').read()

@@ -1,11 +1,16 @@
-"""Adds our own controls to five of the game's screens and writes them as loose movies, which Jarvis loads instead of the packaged ones:
+"""Adds our own controls to seven of the game's screens and writes them as loose movies, which Jarvis loads instead of the packaged ones:
   craftingPanel.gfx  the amount row of the crafter window  (clip tbueAmount: amount, setAmount(n), leave())
   stashPanel.gfx     the search field of the inventory and stash window  (clip tbueSearch: query, clear(), leave())
+                     the list of tabs is four wide in place of three
+  vendorPanel.gfx    SELL ALL and DONATE ALL, with the highest rarity they take  (clip tbueBulk: limit, go, ask, setCounts(sell, donate))
   characterSheet.gfx the COSTUMES button in the title bar of the hero window  (clip tbueCostumes: clicked, on, setOn(n))
+                     and the SORT button beside it, with its list  (clip tbueSort: pick, the row clicked, from 1; down, set by the plugin at a click). The hero's title box under the list is
+                     folded while the list is open and a few frames longer, or it takes the same clicks
   rosterPanel.gfx    the Favorites tab of the hero roster  (movie root: tbueFavs = ",id,id," of prototype ids, tbueSetFavs(s))
                      and the UNASSIGN button of its team-up tab, in place of Select while the picked team-up is the hero's own: asks the server for team-up "1"
   partyHudPanel.gfx  the DPS METER bar at the top left  (clip tbueDps: open, setOpen(n), point() fills x, y with the meter's place on the stage),
                      and the latency text beside it, which the stock movie never updates
+  mapWaypointPanel.gfx  picks the difficulty by itself for a place that allows only one
 All but the tab, UNASSIGN and the latency stay hidden until the plugin shows them, so a player without the plugin sees the stock window. Everything else in the movies is unchanged.
 The stock movies are in stock/, which is not in the repository because they are game files (from the 1.52 MarvelHUD_SF.upk: MHO_UPK_Mod --dump-export, then swf.load).
 usage: python -I screens/make.py"""
@@ -58,7 +63,7 @@ def swap(depth, i): return swf.tag(26, b'\3' + struct.pack('<HH', depth, i))
 SHOW = b'\x40\0'
 def sprite(i, frames): return swf.tag(39, struct.pack('<HH', i, len(frames)) + b''.join(f + SHOW for f in frames) + b'\0\0')
 class Build:
-    def __init__(s, path, first=400): s.b = swf.load(path); s.id = first; s.defs = b''; s.inside = {}
+    def __init__(s, path, first=400): s.b = swf.load(path); s.id = first; s.defs = b''; s.inside = {}; s.moved = {}
     def add(s, make, *a, **k): s.id += 1; s.defs += make(s.id, *a, **k); return s.id
     def btn(s, art, bw, bh, w, h, font, text, size=14, color='ffffffff', cap=12):
         up, over, down = (s.add(button, a, bw, bh, w, h, cap) for a in art); t = s.add(edit, w, h, font, size, color, 2, text)
@@ -66,11 +71,22 @@ class Build:
     def put(s, sprite_id, first, code):
         """adds tags and script to the first frame of one of the movie's own sprites; the clips made so far are defined before it"""
         s.inside[sprite_id] = s.defs, first + swf.tag(12, as2c.compile(code) + b'\0'); s.defs = b''
-    def write(s, out, clip, x, y, name, code):
+    def move(s, depth, dx=0, wider=1, clip=None):
+        """moves one of the clips on the movie's own timeline to the right, makes it wider, or puts another in its place"""
+        s.moved[depth] = dx, wider, clip
+    def shifted(s, t, d):
+        depth, c, m, _ = swf.place(t, d)
+        if t != 26 or not m or depth not in s.moved: return None
+        dx, wider, clip = s.moved.pop(depth); p = 3
+        if d[0] & 2: d = d[:3] + struct.pack('<H', clip or c) + d[5:]; p = 5
+        end = swf.matrix(d, p)[1]; return s.defs_once() + swf.tag(26, d[:p] + matrix(m[2] * wider, m[3], m[0] + dx, m[1]) + d[end:])
+    def defs_once(s): d, s.defs = s.defs, b''; return d
+    def write(s, out, clip, x, y, name, code, more=b'', depth=90):
         out_, end = [s.b[8:swf.start(s.b)]], 0
         for t, d, raw in swf.tags(s.b, swf.start(s.b)):
             if t == 1:
-                assert not end; end = 1; out_ += [s.defs, place(90, clip, x, y, name), swf.tag(12, as2c.compile(code) + b'\0')]
+                assert not end; end = 1; out_ += [s.defs, (place(depth, clip, x, y, name) if clip else b'') + more, swf.tag(12, as2c.compile(code) + b'\0')]
+            if t in (26, 70): raw = s.shifted(t, d) or raw
             i = struct.unpack_from('<H', d)[0] if t == 39 else 0
             if i in s.inside:
                 defs, first = s.inside.pop(i); body, done = d[:4], 0
@@ -79,6 +95,7 @@ class Build:
                     body += raw2
                 raw = defs + swf.tag(39, body)
             out_.append(raw)
+        assert not s.moved and not s.inside
         body = b''.join(out_); os.makedirs(os.path.dirname(out), exist_ok=True)
         open(out, 'wb').write(s.b[:4] + struct.pack('<I', 8 + len(body)) + body); print(os.path.basename(out), len(s.b), '->', 8 + len(body))
 OUT = os.path.join(here, 'GFx', 'MarvelHUD')
@@ -194,11 +211,19 @@ row.arm(row.ten, 0, 10)
 row.arm(row.most, 0, 65535)
 row.field.tf.onChanged = typed
 '''))
+TAB, WINDOW = 52, 520                                                                                      # how wide a tab's button is, and the stock window
 def stash(src):
     m = Build(src); med = 57; H = 24; WD = 216
     f = m.add(sprite, [place(1, m.add(box, WD, H), 0, 0) + place(2, m.add(edit, WD - 30, H, med, 14, '8c98a4ff', 0, 'Search items'), 6, 1, 'hint') + place(3, m.add(edit, WD - 30, H, med, 14, 'ffffffff', 0, '', 26, True), 6, 1, 'tf')])
     row = m.add(sprite, [place(1, f, 0, 0, 'field') + place(2, m.btn((50, 51, 52), 160, 30, 22, 20, med, 'X', 12, cap=6), WD - 24, 2, 'x')])
-    m.write(os.path.join(OUT, 'stashPanel.gfx'), row, 238, 30, 'tbueSearch', wrap('tbueSearch', '''
+    # the list of tabs is four wide in place of three: it and the window grow, and what is right of it moves. Five would put the window under the team-up window, which opens beside it
+    D = TAB; k = (WINDOW + D) / WINDOW
+    def frame(x, w): return [(x, 62, w, 392, 'ffffffff'), (x + 1, 63, w - 2, 390, '0b0f13ff')]
+    m.move(5, 0, 1, m.add(shape, 514 + D, 462, frame(48, 179 + D) + frame(241 + D, 272)))
+    m.move(1, 0, k); m.move(3, 0, k); m.move(4, 0, k); m.move(14, 0, k); m.move(6, 0, (175 + D) / 175)
+    for depth in (8, 9, 10, 12, 13, 16): m.move(depth, D)
+    m.move(18, D / 2)
+    m.write(os.path.join(OUT, 'stashPanel.gfx'), row, 238 + D, 30, 'tbueSearch', wrap('tbueSearch', '''
 row.query = ""
 def refresh():
     this.field.hint._visible = this.query == "" and not this.typing
@@ -227,14 +252,115 @@ row.x.onReleaseOutside = out
 row.x.onPress = press
 row.x.onRelease = click
 row.field.tf.onChanged = typed
-'''))
+'''), depth=15)                                                                                 # under the window's own dialogs
+def vendor(src):
+    m = Build(src, 600); med, H = 181, 22
+    def face(w, edge, top, low): return m.add(shape, w, H, [(0, 0, w, 1, edge), (0, H - 1, w, 1, edge), (0, 1, 1, H - 2, edge), (w - 1, 1, 1, H - 2, edge), (1, 1, w - 2, H / 2 - 1, top), (1, H / 2, w - 2, H / 2 - 1, low)])
+    def btn(w, text, colors): return m.add(sprite, [place(1, face(w, *colors[0]), 0, 0) + place(2, m.add(edit, w, H, med, 13, 'ffffffff', 2, text), 0, 1.5, 'tf') + STOP] + [swap(1, face(w, *c)) for c in colors[1:]])
+    blue = ('70b5dbff', '2b6b9cff', '1b4362ff'), ('ffffffff', '4a8fc4ff', '2f658dff'), ('70b5dbff', '1b4362ff', '14324aff')
+    dark = ('4f86a5ff', '141c24ff', '0b0f13ff'), ('ffffffff', '24323fff', '141c24ff'), ('4f86a5ff', '0b0f13ff', '0b0f13ff')
+    row = m.add(sprite, [place(1, btn(98, 'EPIC', dark), 0, 0, 'rarity') + place(2, btn(74, 'SELL ALL', blue), 101, 0, 'sell') + place(3, btn(90, 'DONATE ALL', blue), 178, 0, 'donate')])
+    m.write(os.path.join(OUT, 'vendorPanel.gfx'), row, 232, 187, 'tbueBulk', '''
+row = this.tbueBulk
+row.limit = 4
+row.go = 0
+row.ask = 0
+row.asked = 0
+row.left = 0
+row.counts = [0, 0, 0]
+row.names = ["", "COMMON", "UNCOMMON", "RARE", "EPIC", "COSMIC"]
+row.colors = [0, 14737632, 8056680, 7061759, 13077759, 16769356]
+def show(b, kind, text):
+    n = this.counts[kind]
+    b._alpha = 100
+    b.tf.textColor = 16777215
+    if n == 0: b._alpha = 45
+    if this.asked == kind:
+        b.tf.text = "SURE? " + n
+        b.tf.textColor = 16760410
+    else:
+        if n == 0: b.tf.text = text
+        else: b.tf.text = text + " " + n
+def refresh():
+    this.rarity.tf.text = "MAX " + this.names[this.limit]
+    this.rarity.tf.textColor = this.colors[this.limit]
+    this.show(this.sell, 1, "SELL ALL")
+    this.show(this.donate, 2, "DONATE ALL")
+def setCounts(s, d):
+    if this.asked > 0 and (s != this.counts[1] or d != this.counts[2]): this.asked = 0
+    this.counts = [0, s, d]
+    this.refresh()
+def tick():
+    if this.left > 0:
+        this.left = this.left - 1
+        if this.left == 0:
+            this.asked = 0
+            this.refresh()
+def over(): this.gotoAndStop(2)
+def out(): this.gotoAndStop(1)
+def press(): this.gotoAndStop(3)
+def pickRarity():
+    this.gotoAndStop(2)
+    p = this._parent
+    p.asked = 0
+    p.limit = p.limit + 1
+    if p.limit > 5: p.limit = 1
+    p.counts = [0, 0, 0]
+    p.ask = 1
+    p.refresh()
+def click():
+    this.gotoAndStop(2)
+    p = this._parent
+    if p.counts[this.kind] > 0:
+        if p.asked == this.kind:
+            p.asked = 0
+            p.go = this.kind
+        else:
+            p.asked = this.kind
+            p.left = 150
+        p.refresh()
+def arm(b, kind):
+    b.kind = kind
+    b.onRollOver = this.over
+    b.onRollOut = this.out
+    b.onDragOut = this.out
+    b.onReleaseOutside = this.out
+    b.onPress = this.press
+    b.onRelease = this.click
+row.show = show
+row.refresh = refresh
+row.setCounts = setCounts
+row.onEnterFrame = tick
+row.over = over
+row.out = out
+row.press = press
+row.click = click
+row.arm = arm
+row.arm(row.rarity, 0)
+row.arm(row.sell, 1)
+row.arm(row.donate, 2)
+row.rarity.onRelease = pickRarity
+row._visible = False
+row.refresh()
+''')
+SORTS = ('Usable By', 'Rarity', 'Item Type', 'Gear Slot', 'Item Grade', 'Alphabetical', 'Rarity (Low to High)', 'Item Grade (Low to High)', 'Alphabetical (Z to A)')   # as in the stash; sort_bag in closet.c has the same order
 def sheet(src):
     m = Build(src); med = 57; w, h = 104, 20
     def face(edge, top, low): return m.add(shape, w, h, [(0, 0, w, 1, edge), (0, h - 1, w, 1, edge), (0, 1, 1, h - 2, edge), (w - 1, 1, 1, h - 2, edge), (1, 1, w - 2, h / 2 - 1, top), (1, h / 2, w - 2, h / 2 - 1, low)])
     up, over, down, on, onover = face('70b5dbff', '2b6b9cff', '1b4362ff'), face('ffffffff', '4a8fc4ff', '2f658dff'), face('70b5dbff', '1b4362ff', '14324aff'), face('ffd9b0ff', 'e8731fff', '8f4512ff'), face('ffffffff', 'ff8c3aff', 'b35a1cff')
     t = m.add(edit, w, h, med, 14, 'ffffffff', 2, 'COSTUMES')
     row = m.add(sprite, [place(1, up, 0, 0) + place(2, t, 0, -.5) + STOP] + [swap(1, i) for i in (over, down, on, onover)])
-    m.write(os.path.join(OUT, 'characterSheet.gfx'), row, 326, 34, 'tbueCostumes', '''
+    SW, RW, RH = 46, 176, 22
+    def small(edge, top, low): return m.add(shape, SW, h, [(0, 0, SW, 1, edge), (0, h - 1, SW, 1, edge), (0, 1, 1, h - 2, edge), (SW - 1, 1, 1, h - 2, edge), (1, 1, SW - 2, h / 2 - 1, top), (1, h / 2, SW - 2, h / 2 - 1, low)])
+    s1, s2, s3 = small('70b5dbff', '2b6b9cff', '1b4362ff'), small('ffffffff', '4a8fc4ff', '2f658dff'), small('70b5dbff', '1b4362ff', '14324aff')
+    sb = m.add(sprite, [place(1, s1, 0, 0) + place(2, m.add(edit, SW, h, med, 14, 'ffffffff', 2, 'SORT'), 0, -.5) + STOP, swap(1, s2), swap(1, s3)])
+    plain, lit = m.add(shape, RW - 2, RH, [(0, 0, RW - 2, RH, '10161cff')]), m.add(shape, RW - 2, RH, [(0, 0, RW - 2, RH, '2b6b9cff')])
+    rows = [m.add(sprite, [place(1, plain, 0, 0) + place(2, m.add(edit, RW - 14, RH, med, 14, 'ffffffff', 0, t), 8, 0) + STOP, swap(1, lit)]) for t in SORTS]
+    LH = RH * len(rows) + 2
+    frame = m.add(shape, RW, LH, [(0, 0, RW, 1, '70b5dbff'), (0, LH - 1, RW, 1, '70b5dbff'), (0, 1, 1, LH - 2, '70b5dbff'), (RW - 1, 1, 1, LH - 2, '70b5dbff'), (1, 1, RW - 2, LH - 2, '10161cff')])
+    lst = m.add(sprite, [place(1, frame, 0, 0) + b''.join(place(2 + i, r, 1, 1 + i * RH, 'r%d' % (i + 1)) for i, r in enumerate(rows))])
+    srt = m.add(sprite, [place(1, lst, SW - RW, h + 2, 'list') + place(2, sb, 0, 0, 'b')])
+    m.write(os.path.join(OUT, 'characterSheet.gfx'), row, 296, 34, 'tbueCostumes', '''
 row = this.tbueCostumes
 row.clicked = 0
 row.on = 0
@@ -265,7 +391,71 @@ row.onReleaseOutside = out
 row.onPress = press
 row.onRelease = click
 row._visible = False
-''')
+def rowOver(): this.gotoAndStop(2)
+def rowOut(): this.gotoAndStop(1)
+def rowClick():
+    this.gotoAndStop(1)
+    p = this._parent
+    if p.shut == 0:
+        p.shut = 6
+        p._alpha = 0
+        p._parent.pick = this.n
+def tick():
+    l = this.list
+    t = this._parent.titlesDropdown_mc
+    if l.shut > 0:
+        l.shut = l.shut - 1
+        if l.shut == 0:
+            l._visible = False
+            l._alpha = 100
+    if this.down > 0: this.outside()
+    if l._visible:
+        if this.held == 0:
+            this.size = t._yscale
+            t._yscale = 0
+        this.held = 6
+    else:
+        if this.held > 0:
+            this.held = this.held - 1
+            if this.held == 0: t._yscale = this.size
+def btnPress(): this.gotoAndStop(3)
+def btnClick():
+    this.gotoAndStop(2)
+    if this._parent.list.shut == 0: this._parent.list._visible = not this._parent.list._visible
+def outside():
+    l = this.list
+    this.down = 0
+    if l._visible and l.shut == 0:
+        x = l._xmouse
+        y = l._ymouse
+        if x < 0 or x > WIDE or y > HIGH or y < -24: l._visible = False
+        if y < 0 and x < WIDE - 46: l._visible = False
+s = this.tbueSort
+s.pick = 0
+s.list.shut = 0
+s.held = 0
+s.onEnterFrame = tick
+s.b.onRollOver = rowOver
+s.b.onRollOut = rowOut
+s.b.onDragOut = rowOut
+s.b.onReleaseOutside = rowOut
+s.b.onPress = btnPress
+s.b.onRelease = btnClick
+s.down = 0
+s.outside = outside
+i = 1
+while i < ROWS:
+    r = s.list["r" + i]
+    r.n = i
+    r.onRollOver = rowOver
+    r.onRollOut = rowOut
+    r.onDragOut = rowOut
+    r.onReleaseOutside = rowOut
+    r.onRelease = rowClick
+    i = i + 1
+s.list._visible = False
+s._visible = False
+'''.replace('ROWS', str(len(SORTS) + 1)).replace('WIDE', str(RW)).replace('HIGH', str(LH)), place(700, srt, 406, 34, 'tbueSort'))
 def roster(src, sample=''):
     # The movie still has the art of a third tab (RosterTabRight). The new tab shows the hero list with only the favorites in it.
     # A star on each hero's picture (clip 172, MarvelRosterListItemRenderer) marks a favorite: gold when it is one, else only a dark star under the mouse.
@@ -473,9 +663,49 @@ row.onPress = press
 row.onRelease = click
 row._visible = False
 ''')
+def waypoints(src):
+    # A place that allows only one difficulty gets it picked by itself; the player's own pick comes back at the next place that has it.
+    m = Build(src)
+    m.write(os.path.join(OUT, 'mapWaypointPanel.gfx'), 0, 0, 0, '', '''
+s = this.difficultySlider_mc
+s.tbueByMask = s.updateByMask
+s.tbueSetData = s.SetData
+s.tbueClick = s.onClickDifficultySlider
+def byMask(mask):
+    if mask > 0 and not this.tbueLoading:
+        only = -1
+        i = 0
+        bit = 1
+        while i < this.m_activeDifficultiesCount:
+            if mask == bit: only = i
+            bit = bit + bit
+            i = i + 1
+        if this.m_inParty and not this.m_isLeader: only = -1
+        if only < 0:
+            if this.tbueOwn != None and this.m_currentPreference == this.tbueAuto: this.UpdateSelectionState(this.tbueOwn)
+        elif this.m_currentPreference != only:
+            if this.tbueOwn == None or this.m_currentPreference != this.tbueAuto: this.tbueOwn = this.m_currentPreference
+            this.tbueAuto = only
+            this.UpdateSelectionState(only)
+    this.tbueByMask(mask)
+def setData(d):
+    if d.prefferedDifficulty != this.tbueAuto: this.tbueOwn = None
+    this.tbueLoading = True
+    this.tbueSetData(d)
+    this.tbueLoading = False
+    this.updateByMask(d.difficultyAccessMask)
+def click(e):
+    this.tbueOwn = None
+    this.tbueClick(e)
+s.updateByMask = byMask
+s.SetData = setData
+s.onClickDifficultySlider = click
+''')
 if __name__ == '__main__':
+    waypoints(os.path.join(here, 'stock', 'mapWaypointPanel.gfx'))
     party(os.path.join(here, 'stock', 'partyHudPanel.gfx'))
     crafting(os.path.join(here, 'stock', 'craftingPanel.gfx'))
     stash(os.path.join(here, 'stock', 'stashPanel.gfx'))
+    vendor(os.path.join(here, 'stock', 'vendorPanel.gfx'))
     sheet(os.path.join(here, 'stock', 'characterSheet.gfx'))
     roster(os.path.join(here, 'stock', 'rosterPanel.gfx'), sys.argv[1] if len(sys.argv) > 1 else '')  # argument: test favorites

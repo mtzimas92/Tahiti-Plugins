@@ -10,7 +10,10 @@ CLIENT = [
     ("/lootfilter", "Opens or closes the loot filter panel."),
     ("/loot", "Loot filter settings. Example: /loot all rare, /loot sync."),
     ("/loot sync", "Sends your loot filter to the server."),
-    ("/cursor", "Changes the mouse cursor size."),
+    ("/cursor", "Mouse cursor size. Example: /cursor 1.5, /cursor auto."),
+    ("/cursor color", "Example: /cursor color red, /cursor color #ff8800."),
+    ("/cursor shape", "arrow, dart, cross, circle, dot, target or game."),
+    ("/cursor reset", "Gives the game's own cursor back."),
     ("/buffs", "Shows or hides the buff list."),
     ("/closet", "Opens the costume closet."),
 ]

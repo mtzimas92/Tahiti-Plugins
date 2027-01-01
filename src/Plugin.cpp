@@ -9,20 +9,24 @@
 #include "DifficultyTiers.h"
 #include "DllGuard.h"
 #include "Feature.h"
+#include "Hitching.h"
 #include "LiveTuningTooltip.h"
 #include "MasterUI.h"
 #include "PluginApi.h"
 #include "PowerDesync.h"
+#include "ShaderCache.h"
 
 namespace
 {
 
-constexpr const char* kVersion = "1.8.0";
+constexpr const char* kVersion = "1.0.0";
 
 Tbue::Feature s_crash("crash reports");
 Tbue::Feature s_guard("DLL guard");
 Tbue::Feature s_tooltip("live tuning in tooltips");
 Tbue::Feature s_desync("stuck resources and cooldowns");
+Tbue::Feature s_hitch("fewer short freezes");
+Tbue::Feature s_shaders("shader cache");
 Tbue::Feature s_tiers("five difficulty tiers");
 Tbue::Feature s_tierRegions("difficulty tiers in regions");
 Tbue::Feature s_core("meter, panels and chat commands");
@@ -32,9 +36,11 @@ Tbue::Feature s_cursor("cursor size");
 Tbue::Feature s_closet("costume closet");
 Tbue::Feature s_craft("crafting amount");
 Tbue::Feature s_run("commands that run on a click");
+Tbue::Feature s_sort("bag sorting");
+Tbue::Feature s_bulk("sell all and donate all");
 Tbue::Feature s_compare("item comparison colours");
 
-Tbue::Feature* const s_features[] = { &s_crash, &s_guard, &s_tooltip, &s_desync, &s_tiers, &s_tierRegions, &s_core, &s_loot, &s_buffs, &s_cursor, &s_closet, &s_craft, &s_run, &s_compare };
+Tbue::Feature* const s_features[] = { &s_crash, &s_guard, &s_tooltip, &s_desync, &s_hitch, &s_shaders, &s_tiers, &s_tierRegions, &s_core, &s_loot, &s_buffs, &s_cursor, &s_closet, &s_craft, &s_run, &s_sort, &s_bulk, &s_compare };
 
 }  // namespace
 
@@ -56,8 +62,10 @@ extern "C" __declspec(dllexport) Jarvis::PluginInitResult JarvisPlugin_Init(Jarv
         strcpy_s(initData->metadata->name, "Tbue");
         strcpy_s(initData->metadata->version, kVersion);
         strcpy_s(initData->metadata->developer, "mtzimas92");
-        strcpy_s(initData->metadata->description,
-            "DPS meter (/dps), movable panels (/ui), loot filter (/lootfilter), cursor size (/cursor), buff list (/buffs), costume closet (/closet), command list (F6), five difficulty tiers, live tuning in power tooltips, stuck resource fix, DLL guard.");
+        static constexpr char description[] =
+            "DPS meter (/dps), movable panels (/ui), loot filter (/lootfilter), mouse cursor (/cursor), buff list (/buffs), costume closet (/closet), command list (F6), five difficulty tiers, live tuning in power tooltips, stuck resource fix, DLL guard.";
+        static_assert(sizeof(description) <= sizeof(initData->metadata->description), "too long: the game would close at startup");
+        strcpy_s(initData->metadata->description, description);
     }
 
     SetApi(initData->api);
@@ -67,6 +75,8 @@ extern "C" __declspec(dllexport) Jarvis::PluginInitResult JarvisPlugin_Init(Jarv
     DllGuard::Setup(s_guard, kVersion);
     LiveTuningTooltip::Setup(s_tooltip);
     PowerDesync::Setup(s_desync);
+    Hitching::Setup(s_hitch);
+    ShaderCache::Setup(s_shaders);
     DifficultyTiers::Setup(s_tiers);
     DifficultyTiers::SetupRegions(s_tierRegions, s_tiers);
     MasterUI::SetupCore(s_core);
@@ -80,6 +90,8 @@ extern "C" __declspec(dllexport) Jarvis::PluginInitResult JarvisPlugin_Init(Jarv
         MasterUI::SetupCloset(s_closet);
         MasterUI::SetupCraft(s_craft);
         MasterUI::SetupRun(s_run);
+        MasterUI::SetupSort(s_sort);
+        MasterUI::SetupBulk(s_bulk);
         MasterUI::SetupCompare(s_compare);
     }
     else
@@ -90,6 +102,8 @@ extern "C" __declspec(dllexport) Jarvis::PluginInitResult JarvisPlugin_Init(Jarv
         s_closet.Fail("needs the meter and panels");
         s_craft.Fail("needs the meter and panels");
         s_run.Fail("needs the meter and panels");
+        s_sort.Fail("needs the meter and panels");
+        s_bulk.Fail("needs the meter and panels");
         s_compare.Fail("needs the meter and panels");
     }
 
@@ -145,5 +159,6 @@ extern "C" __declspec(dllexport) void JarvisPlugin_Shutdown()
     }
 
     Tbue::Api()->ApplyQueued();
+    Tbue::ShaderCache::Stop();
     Tbue::Log("shut down");
 }

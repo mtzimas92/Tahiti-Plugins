@@ -29,6 +29,11 @@ constexpr size_t kTrustMachine = 0x548;        // settings: TwoFactorTrustMachin
 constexpr size_t kStringBuffer = 8;            // String: the basic_string
 constexpr size_t kStringExternal = 0x40;       // String: external buffer, used instead of the basic_string when set
 
+// Other Jarvis plugins that may be in the Plugins folder.
+constexpr const char* kPlugins[] = {
+    "d4462c831ab06a1adb802e7e9c8f85cf32093da2bbc3a15cbfdba755043f4530",  // approved plugin
+};
+
 constexpr NTSTATUS kAccessDenied = static_cast<NTSTATUS>(0xC0000022L);
 
 using LdrLoadDllFn = NTSTATUS NTAPI(PWSTR searchPath, PULONG flags, PUNICODE_STRING name, PVOID* module);
@@ -168,8 +173,21 @@ bool IsSigned(const std::wstring& path)
     return result == ERROR_SUCCESS;
 }
 
-// Graphics mods live next to the game exe. The Plugins folder is only for this plugin.
+// Graphics mods live next to the game exe. The Plugins folder is only for this plugin and the ones in kPlugins.
 bool IsModPlace(const std::wstring& path) { return StartsWith(path, s_gameDir) && !StartsWith(path, s_gameDir + L"plugins\\"); }
+
+bool IsKnownPlugin(const std::wstring& path)
+{
+    if (!StartsWith(path, s_gameDir + L"plugins\\"))
+        return false;
+
+    const std::string hash = HashFile(path);
+    for (const char* known : kPlugins)
+        if (hash == known)
+            return true;
+
+    return false;
+}
 
 bool MayLoad(const std::wstring& path)
 {
@@ -179,7 +197,7 @@ bool MayLoad(const std::wstring& path)
     if (IsModPlace(path) && (!s_loggedIn || IsGameFile(HashFile(path))))
         return true;
 
-    return IsSigned(path);
+    return IsKnownPlugin(path) || IsSigned(path);
 }
 
 // The file that a load by name would use, or empty when it is not in one of the usual places.

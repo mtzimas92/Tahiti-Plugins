@@ -135,6 +135,7 @@ static void search_draw(u8 *cv) {
 }
 static int search_msg(MSG *m) {
     u32 id = m->message;
+    if (id == 0x201 || id == 0x203) sort_down = 1;                               /* closes the SORT list of the hero window */
     if (id == 0x202 && ss_swallow) { ss_swallow = 0; m->message = 0; return 1; }
     if (!ss_on || ss_gfx) return 0;
     if (id == 0x201 || id == 0x203 || id == 0x204) {
