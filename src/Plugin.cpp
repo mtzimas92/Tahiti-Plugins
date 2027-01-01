@@ -17,7 +17,7 @@
 namespace
 {
 
-constexpr const char* kVersion = "1.0.0";
+constexpr const char* kVersion = "1.1.0";
 
 Tbue::Feature s_crash("crash reports");
 Tbue::Feature s_guard("DLL guard");
