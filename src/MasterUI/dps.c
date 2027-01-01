@@ -413,15 +413,21 @@ static void fl_follow(const u8 *bar) {
     gv_set_num(&g, "_x", x); gv_set_num(&g, "_y", y); gv_set_bool(&g, "_visible", v); fl_hx = x; fl_hy = y; fl_hv = v;
     gv_rel(&g);
 }
+#define NPP 10                                                              /* hero pictures, one per row of the players view */
+static struct { const char *icon; float x, y, k; int on; } pp[NPP];
+static void pp_name(char *o, int i) { copy(o, "dpsP0", 8); o[4] = (char)('0' + i); }
 static void fl_make(struct dps *d, u8 *parent) {
     GV par; if (!fl_hold(parent, &par, 1)) { d->fl_fail++; dlog("flash: no clip for the text"); dps_write_log(); return; }
     fl_geom(d, parent);
     dlog_num("flash: parent type", par.type);
-    { GV a[2], res; gv_str(&a[0], "dpsBG"); gv_num(&a[1], 16990);
+    { GV a[2], res; gv_str(&a[0], "dpsBG"); gv_num(&a[1], 16970);
       fl_inv(&par, &res, "createEmptyMovieClip", a, 2);
       if (res.oi && (res.type & 0x8f) >= 6) { d->fl_bgok = 1; d->bg_key = 0; gv_rel(&res); } else d->fl_bgok = 0; }
-    { GV a[2], res; gv_str(&a[0], "dpsBR"); gv_num(&a[1], 16991);        /* the skill bars: they change while you fight, the window behind them does not */
+    { GV a[2], res; gv_str(&a[0], "dpsBR"); gv_num(&a[1], 16971);        /* the skill bars: they change while you fight, the window behind them does not */
       fl_inv(&par, &res, "createEmptyMovieClip", a, 2); d->br_key = 0;
+      if (res.oi && (res.type & 0x8f) >= 6) gv_rel(&res); }
+    for (int i = 0; i < NPP; i++) { GV a[2], res; char nm[8]; pp_name(nm, i); gv_str(&a[0], nm); gv_num(&a[1], 16980 + i);      /* the heroes' pictures of the players view */
+      fl_inv(&par, &res, "createEmptyMovieClip", a, 2); pp[i].icon = 0; pp[i].on = 0; pp[i].x = pp[i].y = pp[i].k = -1e9f;
       if (res.oi && (res.type & 0x8f) >= 6) gv_rel(&res); }
     { GV a[2], res; gv_str(&a[0], "lootHD"); gv_num(&a[1], 17289);       /* its frame and header: redrawn only when the panel moves */
       fl_inv(&par, &res, "createEmptyMovieClip", a, 2);
@@ -631,12 +637,37 @@ static void fl_bgdraw(struct dps *d, float s, int unl) {
     }
     lx_layer(d, "dpsBG", &d->bg_key, v, (int)(p - v));
 }
+static const char *pl_ic[NPL], *ui_ic[10];                                  /* the picture of each player's costume (a name in costumes.bin), and of the rows shown */
+#define ROWH(d) ((d)->view ? 27.0f : 19.0f)                                 /* a row of players is taller: it has a picture */
+static u8 *bf_picture(const char *name, int *budget);
+/* the hero pictures: Flash clips that show the game's own textures, so windows that open over the meter cover them too. A clip keeps its picture when the rows change places */
+static void fl_pics(struct dps *d, float s, int on) {
+    int used[NPP] = { 0 }, at[10], budget = 1; if (!d->fl_ready || !fl_alive(d)) return;
+    int n = on && d->view && !d->cmp ? d->ui_n : 0;
+    for (int r = 0; r < n; r++) { at[r] = -1; if (ui_ic[r]) for (int i = 0; i < NPP; i++) if (!used[i] && pp[i].icon == ui_ic[r]) { used[i] = 1; at[r] = i; break; } }
+    for (int r = 0; r < n; r++) if (at[r] < 0 && ui_ic[r] && bf_picture(ui_ic[r], &budget)) for (int i = 0; i < NPP; i++) if (!used[i]) {
+        char nm[8], url[128], *q; GV g, a, res; pp_name(nm, i); if (!fl_obj(d, nm, &g)) break;
+        q = put(url, has(ui_ic[r], ".") ? "img://" : "img://MarvelUIIcons."); q = put(q, ui_ic[r]); *q = 0;
+        gv_str(&a, url); fl_inv(&g, &res, "loadMovie", &a, 1); gv_rel(&g);
+        used[i] = 1; at[r] = i; pp[i].icon = ui_ic[r]; pp[i].x = -1e9f; break;
+    }
+    for (int r = 0; r < n; r++) if (at[r] >= 0) {
+        int i = at[r], b0 = 0; u8 *t = bf_picture(ui_ic[r], &b0); int tw = t ? *(int *)(t + 0x180) : 0; if (tw <= 0) { used[i] = 0; continue; }
+        float X = (d->rx + 11 * s - d->fl_ox) / d->fl_kx, Y = (d->ry + (91 + 27 * r) * s - d->fl_oy) / d->fl_ky, K = 100.0f * 23 * s / d->fl_kx / (float)tw;
+        if (pp[i].on && pp[i].x == X && pp[i].y == Y && pp[i].k == K) continue;
+        char nm[8]; GV g; pp_name(nm, i); if (!fl_obj(d, nm, &g)) continue;
+        gv_set_num(&g, "_x", X); gv_set_num(&g, "_y", Y); gv_set_num(&g, "_xscale", K); gv_set_num(&g, "_yscale", K); gv_set_bool(&g, "_visible", 1); gv_rel(&g);
+        pp[i].x = X; pp[i].y = Y; pp[i].k = K; pp[i].on = 1;
+    }
+    for (int i = 0; i < NPP; i++) if (!used[i] && pp[i].on) { char nm[8]; GV g; pp_name(nm, i); if (fl_obj(d, nm, &g)) { gv_set_bool(&g, "_visible", 0); gv_rel(&g); pp[i].on = 0; } }
+}
 static void fl_bars(struct dps *d, float s) {
-    struct lrect v[24], *p = v; float x = d->rx + 10 * s, w = d->rw - 20 * s; long long top = d->ui_n ? d->ui_sk[0].dmg : 0;
+    struct lrect v[40], *p = v; float x = d->rx + 10 * s, w = d->rw - 20 * s; long long top = d->ui_n ? d->ui_sk[0].dmg : 0;
     if (!d->cmp) for (int r = 0; r < d->ui_n; r++) {
-        float y = d->ry + (90 + 19 * r) * s, f = top > 0 ? (float)((double)d->ui_sk[r].dmg / (double)top) : 0; if (f < 0.01f) f = 0.01f; if (f > 1) f = 1;
-        p = shp(p, LK_RECT, x, y, w, 17 * s, 0, 0x16202C, 100);
-        p = shp(p, LK_RECT, x, y, w * f, 17 * s, 0, d->view ? (r == d->ui_me ? 0x9A4A10 : 0x1F5278) : r ? 0x1F5278 : 0x2C6C9C, 100);
+        float y = d->ry + (90 + ROWH(d) * r) * s, bh = (ROWH(d) - 2) * s, f = top > 0 ? (float)((double)d->ui_sk[r].dmg / (double)top) : 0; if (f < 0.01f) f = 0.01f; if (f > 1) f = 1;
+        p = shp(p, LK_RECT, x, y, w, bh, 0, 0x16202C, 100);
+        p = shp(p, LK_RECT, x, y, w * f, bh, 0, d->view ? (r == d->ui_me ? 0x9A4A10 : 0x1F5278) : r ? 0x1F5278 : 0x2C6C9C, 100);
+        if (d->view) p = shp(p, LK_RECT, x, y, 25 * s, 25 * s, 0, 0x05080C, 100);      /* behind the picture */
     }
     lx_layer(d, "dpsBR", &d->br_key, v, (int)(p - v));
 }
@@ -752,6 +783,9 @@ static void box_draw(u8 *cv) {
 static int fl_prepare(struct dps *d) { (void)d; return 0; }
 static void fl_bgdraw(struct dps *d, float s, int u) { (void)d; (void)s; (void)u; }
 static void fl_bars(struct dps *d, float s) { (void)d; (void)s; }
+static const char *pl_ic[NPL], *ui_ic[10];
+#define ROWH(d) ((d)->view ? 27.0f : 19.0f)
+static void fl_pics(struct dps *d, float s, int on) { (void)d; (void)s; (void)on; }
 static void fl_text2(struct dps *d, int i, float px, float py, float pw, float em, const char *rgb, const wc *w) { (void)d; (void)i; (void)px; (void)py; (void)pw; (void)em; (void)rgb; (void)w; }
 static void fl_show(struct dps *d, int on) { (void)d; (void)on; }
 static void fl_text(struct dps *d, int i, float px, float py, float em, const char *rgb, const wc *w) { (void)d; (void)i; (void)px; (void)py; (void)em; (void)rgb; (void)w; }
@@ -798,12 +832,12 @@ static void bd_clear(struct dps *d, float s) { wc e[1]; e[0] = 0; for (int i = 1
    (the hero, also for hits of their summons, team-up and traps) ---- */
 static int pl_me(struct dps *d, const struct sk *v, int n) { if (d->pl_mine[0]) for (int i = 0; i < n; i++) if (streq(v[i].name, d->pl_mine)) return i; return -1; }
 static void pl_show(struct dps *d, long long now, long long *dmg, long long *dps, long long *secs, int *mode) {
-    static struct sk v[NPL]; dlock(d); int vn = d->npl; mcopy(v, d->pl, (u32)vn * sizeof v[0]); long long t0 = d->pl_t0, tl = d->pl_tlast; *dmg = d->srv ? sround(d->pl_sdmg) : d->pl_dmg; dunlock(d);
+    static struct sk v[NPL]; const char *ic[NPL]; dlock(d); int vn = d->npl; mcopy(v, d->pl, (u32)vn * sizeof v[0]); for (int i = 0; i < vn; i++) { ic[i] = pl_ic[i]; v[i].pad = (u32)i; } long long t0 = d->pl_t0, tl = d->pl_tlast; *dmg = d->srv ? sround(d->pl_sdmg) : d->pl_dmg; dunlock(d);
     long long idle = now - tl, cap = (long long)DPS_IDLE * d->freq, dur = vn ? tl - t0 + (idle < cap ? idle : 0) : 0;
     *mode = !vn ? 0 : idle < cap ? 1 : idle < (long long)DPS_GAP * d->freq ? 2 : 3; *secs = dur / d->freq; *dps = dur >= d->freq / 4 ? (long long)((double)*dmg * (double)d->freq / (double)dur) : 0;
     d->ui_sum = 0; for (int i = 0; i < vn; i++) { if (d->srv) v[i].dmg = sround(v[i].sdmg); d->ui_sum += v[i].dmg; }
     sk_sort(v, vn); int me = pl_me(d, v, vn); d->ui_n = vn > 10 ? 10 : vn;
-    for (int r = 0; r < d->ui_n; r++) { int i = r == 9 && me > 9 ? me : r; mcopy(&d->ui_sk[r], &v[i], sizeof v[0]); d->ui_rank[r] = i + 1; }      /* your own row always shows */
+    for (int r = 0; r < d->ui_n; r++) { int i = r == 9 && me > 9 ? me : r; mcopy(&d->ui_sk[r], &v[i], sizeof v[0]); d->ui_rank[r] = i + 1; ui_ic[r] = ic[v[i].pad]; }      /* your own row always shows */
     d->ui_me = me > 9 ? 9 : me;
 }
 #ifndef MOCK
@@ -822,6 +856,8 @@ static int pl_name(u8 *game, u64 id, char *out, int cap) {
     if (n && av == bf_avatar()) copy(st.d.pl_mine, out, sizeof st.d.pl_mine);
     return n > 0;
 }
+static const char *cl_icon_of(u8 *av);                                       /* closet.c */
+static const char *pl_icon(u8 *game, u64 id) { u8 *e = world_entity(game, id, 0), *av = ptr_ok((u64)e) ? ((u8 *(*)(void *))(MHO_BASE + 0x14105e0))(e) : 0; return ptr_ok((u64)av) ? cl_icon_of(av) : 0; }
 static int pl_counts(u8 *game, u64 target) {                /* characters only (the game's Agent class): no crates, barrels and the like */
     u8 *e = world_entity(game, target, 0); if (!ptr_ok((u64)e)) return 0;
     return ptr_ok((u64)((u8 *(*)(void *))(MHO_BASE + 0x1410570))(e));
@@ -829,17 +865,18 @@ static int pl_counts(u8 *game, u64 target) {                /* characters only (
 static void pl_hit(u64 target, u64 owner, u64 flags, long long dmg, float fac) {
     struct dps *d = &st.d; if (!d->on || !(flags & 1) || dmg <= 0 || !owner || owner == target || d->freq <= 0) return;      /* flag 1: a hit on an enemy */
     u8 *game = bf_game(); if (!game || !pl_counts(game, target)) return;
-    char nm[32]; long long now = ticks(); int k = -1; double sd = (double)dmg * (double)fac;
+    char nm[32]; const char *ic = 0; long long now = ticks(); int k = -1; double sd = (double)dmg * (double)fac;
     int fresh = d->pl_tlast && now - d->pl_tlast > (long long)DPS_GAP * d->freq;
     if (!fresh) for (int i = 0; i < d->npl; i++) if (d->plid[i] == owner) { k = i; break; }
     if (k < 0 && !pl_name(game, owner, nm, sizeof nm)) return;
+    if (k < 0) ic = pl_icon(game, owner);
     dlock(d);
     if (fresh) { d->npl = 0; d->pl_dmg = 0; d->pl_sdmg = 0; }
     if (!d->npl) d->pl_t0 = now;
     if (k < 0) {                                            /* a new player, or one who switched heroes */
         for (int i = 0; i < d->npl; i++) if (streq(d->pl[i].name, nm)) k = i;
         if (k < 0 && d->npl < NPL) { k = d->npl++; u8 *z = (u8 *)&d->pl[k]; for (u32 i = 0; i < sizeof d->pl[k]; i++) z[i] = 0; copy(d->pl[k].name, nm, sizeof d->pl[k].name); }
-        if (k >= 0) d->plid[k] = owner;
+        if (k >= 0) { d->plid[k] = owner; pl_ic[k] = ic; }
     }
     if (k >= 0) { struct sk *q = &d->pl[k]; q->hits++; if (flags & 0x80) q->brutals++; else if (flags & 8) q->crits++; q->dmg += dmg; q->sdmg += sd; d->pl_dmg += dmg; d->pl_sdmg += sd; d->pl_tlast = now; }
     dunlock(d);
@@ -857,7 +894,7 @@ H MS void dps_draw(u8 *obj, u8 *cv) {
     if (!d->init) dps_init();
     d->frames++;
     geom_check(cv);
-    if (!d->on) fl_show(d, 0);                                      /* only when switched off by command: the text hides with its clip otherwise */
+    if (!d->on) { fl_pics(d, 1, 0); fl_show(d, 0); }                                      /* only when switched off by command: the text hides with its clip otherwise */
     if (!d->on || !cv) { d->rect_ok = 0; return; }
     float cw = *(float *)(cv + 0x70), ch = *(float *)(cv + 0x74);
     if (!(cw >= 320 && ch >= 240 && cw < 20000 && ch < 20000)) { d->rect_ok = 0; return; }
@@ -914,7 +951,7 @@ H MS void dps_draw(u8 *obj, u8 *cv) {
         sk_sort(v, vn); d->ui_n = vn > 5 ? 5 : vn; mcopy(d->ui_sk, v, (u32)d->ui_n * sizeof v[0]);
         if (d->view) pl_show(d, now, &dmg, &dps, &secs, &mode);
         d->ui_dmg = dmg; d->ui_dps = dps; d->ui_secs = secs; d->ui_mode = mode; d->ui_t = now;
-        d->hh = d->cmp ? 94.0f : 108.0f + 19.0f * d->ui_n;
+        d->hh = d->cmp ? 94.0f : 108.0f + ROWH(d) * d->ui_n;
     }
     int mode = d->ui_mode;
 
@@ -925,7 +962,7 @@ H MS void dps_draw(u8 *obj, u8 *cv) {
     wc b[96], e0[1], *p; int fl = fl_prepare(d); e0[0] = 0;
     const char *state = mode == 1 ? "LIVE" : mode == 2 ? "IDLE" : mode == 3 ? "LAST FIGHT" : "WAITING";
     if (fl) {
-        fl_show(d, 1); fl_bgdraw(d, s, st.unlocked); fl_bars(d, s);
+        fl_show(d, 1); fl_bgdraw(d, s, st.unlocked); fl_bars(d, s); fl_pics(d, s, 1);
 #define T(i, tx, ty, tw, em, rgb) (*p = 0, fl_text2(d, i, tx, ty, tw, em, rgb, b))
         float by = d->by + 0.5f * s, xr = x + w - 12 * s;
         p = wput(b, "DAMAGE"); T(72, x + 11 * s, y + 3.5f * s, 0, 13 * s, "FFFFFF");
@@ -941,10 +978,9 @@ H MS void dps_draw(u8 *obj, u8 *cv) {
         p = wtime(b, d->ui_secs); T(2, xr - 90 * s, y + 45 * s, -90 * s, 15 * s, "FFFFFF");
         p = wput(b, state); T(76, xr - 120 * s, y + 64 * s, -120 * s, 12 * s, mode == 1 ? "78FF78" : "A8B4C0");
         for (int r = 0; r < 10; r++) {
-            float ty = y + (90 + 19 * r) * s; int f1 = r < 5 ? 79 + 2 * r : 90 + 2 * (r - 5), f2 = f1 + 1;      /* the two text fields of a row: 79-88, 90-99 */
+            float ty = y + (90 + ROWH(d) * r + (d->view ? 4 : 0)) * s; int f1 = r < 5 ? 79 + 2 * r : 90 + 2 * (r - 5), f2 = f1 + 1;      /* the two text fields of a row: 79-88, 90-99 */
             if (d->cmp || r >= d->ui_n) { fl_text2(d, f1, x, y, 0, 12 * s, "FFFFFF", e0); fl_text2(d, f2, x, y, 0, 12 * s, "FFFFFF", e0); continue; }
-            p = b; if (d->view) { p = wint(p, d->ui_rank[r]); p = wput(p, "  "); }
-            p = wput(p, d->ui_sk[r].name); T(f1, x + 14 * s, ty, 0, 12.5f * s, "FFFFFF");
+            p = wput(b, d->ui_sk[r].name); T(f1, x + (d->view ? 40 : 14) * s, ty, 0, 12.5f * s, "FFFFFF");
             p = wshort(b, d->ui_sk[r].dmg); p = wput(p, "   "); if (d->view && d->ui_dps > 0 && d->ui_sum > 0) { p = wshort(p, (long long)((double)d->ui_dps * (double)d->ui_sk[r].dmg / (double)d->ui_sum)); p = wput(p, "/s   "); } p = wpct(p, d->ui_sk[r].dmg, d->ui_sum); T(f2, xr - 152 * s, ty, -150 * s, 12.5f * s, "FFFFFF");
         }
         if (d->cmp) p = b;

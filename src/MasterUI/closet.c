@@ -23,6 +23,13 @@ struct clv { u64 ref; char icon[96], store[96]; wc name[64]; int own; };
 struct clh { u64 ref, name; };
 #define CL_HEROES ((const struct clh *)(CL_COST + *(const int *)costume_blob))
 #define CL_NHEROES (((const int *)costume_blob)[1])
+/* the picture of the costume a hero wears (any player's hero near us), for the damage meter; without it, of the first costume of that hero */
+static const char *cl_icon_of(u8 *av) {
+    if (!costume_blob) return 0;
+    u64 buf = 0, *v = cl_prop(av + 0x10, &buf, 0x19e0000000000000ULL), cur = v ? *v : 0, hero = *(u64 *)(av + 0x340); int n = *(const int *)costume_blob, first = -1;   /* CostumeCurrent */
+    for (int i = 0; i < n; i++) { const struct clc *c = &CL_COST[i]; if (c->hero != hero) continue; if (c->ref == cur && c->icon[0]) return c->icon; if (first < 0 && c->live && c->icon[0]) first = i; }
+    return first < 0 ? 0 : CL_COST[first].icon;
+}
 static struct clv cl_v[CL_MAX];
 static struct { u64 ref; wc name[40]; } cl_hr[80]; static int cl_nh, cl_top;
 static int cl_n, cl_owned, cl_open, cl_frames, cl_drag, cl_swallow, cl_rswallow, cl_ok, cl_gx, cl_gy, cl_ox, cl_oy, cl_ox0, cl_oy0;

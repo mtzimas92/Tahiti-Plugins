@@ -34,6 +34,14 @@ constexpr const char* kPlugins[] = {
     "d4462c831ab06a1adb802e7e9c8f85cf32093da2bbc3a15cbfdba755043f4530",  // approved plugin
 };
 
+// Harmless programs that add a file to every game, wherever they are installed. Only the name is checked, so the login report lists them with
+// their fingerprint and the server can refuse one (BannedClientFiles).
+constexpr const wchar_t* kAllowedNames[] = {
+    L"reshade64.dll",  // ReShade
+    L"dock64.dll",     // ObjectDock
+    L"yolo64.dll",     // YoloMouse
+};
+
 constexpr NTSTATUS kAccessDenied = static_cast<NTSTATUS>(0xC0000022L);
 
 using LdrLoadDllFn = NTSTATUS NTAPI(PWSTR searchPath, PULONG flags, PUNICODE_STRING name, PVOID* module);
@@ -196,9 +204,22 @@ bool IsWineFile(const std::wstring& path)
     return s_wine && (StartsWith(path, s_windowsDir) || StartsWith(path, s_windowsDir.substr(0, 3) + L"program files (x86)\\steam\\"));
 }
 
+bool IsAllowedName(const std::wstring& path)
+{
+    if (StartsWith(path, s_gameDir + L"plugins\\"))
+        return false;
+
+    const std::wstring name = path.substr(path.find_last_of(L'\\') + 1);
+    for (const wchar_t* allowed : kAllowedNames)
+        if (name == allowed)
+            return true;
+
+    return false;
+}
+
 bool MayLoad(const std::wstring& path)
 {
-    if (IsWineFile(path))
+    if (IsWineFile(path) || IsAllowedName(path))
         return true;
 
     if (StartsWith(path, s_windowsDir) && IsOwnedByWindows(path))
@@ -260,7 +281,7 @@ NTSTATUS NTAPI LoadHook(PWSTR searchPath, PULONG flags, PUNICODE_STRING name, PV
 struct Findings
 {
     std::string refused;  // names of loaded DLLs that are not allowed, separated by commas
-    std::string mods;     // name:fingerprint of loaded DLLs from the game folder that are not original game files
+    std::string mods;     // name:fingerprint of loaded DLLs that are allowed but not part of the game
 };
 
 std::string ReportName(const std::wstring& path)
@@ -294,7 +315,7 @@ Findings CheckLoaded()
             continue;
 
         const std::wstring path = ModulePath(modules[i]);
-        if (IsModPlace(path))
+        if (IsModPlace(path) || IsAllowedName(path))
         {
             const std::string hash = HashFile(path);
             if (IsGameFile(hash))
