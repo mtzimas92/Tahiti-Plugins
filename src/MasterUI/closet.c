@@ -215,7 +215,7 @@ static void closet_draw(u8 *cv) {
     }
     if (!cl_open) return;
     if (cl_frames++ % 20 == 0) cl_scan();
-    float s = (float)(int)(ch / 1080.0f + 0.5f); if (s < 1.0f) s = 1.0f; if (s > 3.0f) s = 3.0f;
+    float s = ch / 1080.0f; if (s < 1.0f) s = 1.0f; if (s > 3.0f) s = 3.0f;
     float w = CL_W * s, h = CL_H * s, x = (cw - w) * 0.5f + cl_ox, y = (ch - h) * 0.5f + cl_oy;
     if (x > cw - w) x = cw - w; if (y > ch - h) y = ch - h; if (x < 0) x = 0; if (y < 0) y = 0;
     cl_x = x; cl_y = y; cl_w = w; cl_h = h; cl_s = s; cl_ok = 1;

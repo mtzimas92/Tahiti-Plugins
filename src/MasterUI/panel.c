@@ -205,7 +205,7 @@ static void pn_draw(u8 *cv) {
     float cw = cv ? *(float *)(cv + 0x70) : 0, ch = cv ? *(float *)(cv + 0x74) : 0;
     if (!pn.open || !(cw >= 320 && ch >= 240 && cw < 20000 && ch < 20000) || !lx_prepare(cw, ch)) { pn.rect_ok = 0; if (pn.lxvis) { lx_show(0); pn.lxvis = 0; } return; }
     load_settings();
-    float s = (float)(int)(ch / 1080.0f + 0.5f); if (s < 1.0f) s = 1.0f; if (s > 3.0f) s = 3.0f; if (ch < PH * s) s = ch / PH;
+    float s = ch / 1080.0f; if (s < 1.0f) s = 1.0f; if (s > 3.0f) s = 3.0f; if (ch < PH * s) s = ch / PH;
     float w = PW * s, h = PH * s, x = (cw - w) * 0.5f + pn.ox, y = (ch - h) * 0.5f + pn.oy;
     if (x > cw - w) x = cw - w; if (y > ch - h) y = ch - h; if (x < 0) x = 0; if (y < 0) y = 0;
     pn.rx = x; pn.ry = y; pn.rw = w; pn.rh = h; pn.s = s; pn.rect_ok = 1; pn.nr = pn.lxn = pn.nz = pn.nb = 0;
